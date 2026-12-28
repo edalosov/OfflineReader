@@ -1,0 +1,174 @@
+// Runs the real server and a real browser against a small fake website.
+// Needs Playwright with Chromium: npm i -D playwright && npx playwright install chromium
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const SHOTS = process.env.SHOTS;
+const png = readFileSync('public/icon-512.png');
+const para = 'The lighthouse keeper wrote everything down, because paper kept working when the radio did not. ';
+const pages = {
+  '/story': ['text/html', `<!doctype html><title>The Keeper’s Notebook</title><nav>Home About</nav><article><h1>The Keeper’s Notebook</h1>
+    <p>${para.repeat(6)}</p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/pic.png" alt="Lamp" onerror="window.hacked=1">
+    <script>window.hacked=1</script><p onclick="window.hacked=1">${para.repeat(8)} <a href="/other">relative link</a> <a href="#note">note</a></p>
+    ${`<p>${para.repeat(8)}</p>`.repeat(8)}<p id="note">Footnote about zebras. ${para.repeat(3)}</p></article>`],
+  '/latin': ['text/html; charset=iso-8859-1', Buffer.from(`<title>Caf\u00e9</title><article>${`<p>Un caf\u00e9 tr\u00e8s fort. ${para.repeat(3)}</p>`.repeat(4)}</article>`, 'latin1')],
+  '/empty': ['text/html', '<title>App</title><div id="root"></div>'],
+  '/doc.pdf': ['application/pdf', '%PDF-1.4 fake'],
+  '/pic.png': ['image/png', png],
+};
+const site = http.createServer((req, res) => {
+  if (req.url === '/moved') return res.writeHead(302, { Location: '/story' }).end();
+  const hit = pages[req.url];
+  if (!hit) return res.writeHead(404).end();
+  res.writeHead(200, { 'Content-Type': hit[0] }).end(hit[1]);
+});
+await new Promise((r) => site.listen(0, '127.0.0.1', r));
+const SITE = `http://localhost:${site.address().port}`;
+
+const dir = mkdtempSync(path.join(tmpdir(), 'reader-'));
+const running = new Set();
+async function start(port, env) {
+  const child = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, PORT: port, DATA_DIR: dir, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  running.add(child);
+  await new Promise((r) => child.stdout.once('data', r));
+  return () => new Promise((r) => { running.delete(child); child.once('exit', r); child.kill(); });
+}
+const PORT = 3987;
+const APP = `http://localhost:${PORT}`;
+const env = { APP_PASSWORD: 'correct horse', ALLOW_PRIVATE_NETWORK: '1' };
+let browser;
+let lastPage;
+const step = (name) => console.log(`ok - ${name}`);
+try {
+  let stop = await start(PORT, env);
+  assert.equal((await fetch(`${APP}/api/articles`)).status, 401);
+  assert.equal((await fetch(`${APP}/api/fetch?url=${SITE}/story`)).status, 401);
+  assert.equal((await fetch(`${APP}/..%2fserver.mjs`)).status, 404);
+  step('nothing is reachable without the password');
+
+  browser = await chromium.launch();
+  const device = async (options) => {
+    const context = await browser.newContext(options);
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    lastPage = page;
+    page.on('pageerror', (e) => { throw e; });
+    await page.goto(APP);
+    await page.fill('#password', 'wrong');
+    await page.click('#login button');
+    await page.getByText('isn’t right').waitFor();
+    await page.fill('#password', 'correct horse');
+    await page.click('#login button');
+    await page.locator('#library').waitFor();
+    return { context, page };
+  };
+  const save = async (page, link) => { await page.fill('#link', link); await page.click('#add button'); };
+  const a = await device({ viewport: { width: 1100, height: 800 } });
+  step('sign in');
+
+  await save(a.page, `${SITE}/moved?utm_source=x`);
+  await save(a.page, `${SITE}/latin`);
+  await save(a.page, `${SITE}/doc.pdf`);
+  await save(a.page, `${SITE}/empty`);
+  await a.page.getByText('No readable text').waitFor();
+  for (const title of ['The Keeper’s Notebook', 'Café', 'doc']) await a.page.getByRole('link', { name: title, exact: true }).waitFor();
+  await save(a.page, `${SITE}/latin#x`);
+  await a.page.getByText('Already saved').waitFor();
+  assert.equal(await a.page.locator('#list li').count(), 4);
+  await a.page.getByText('· up to date').waitFor();
+  step('saves articles, redirects, old encodings and PDFs; explains failures; no duplicates');
+  if (SHOTS) await a.page.screenshot({ path: `${SHOTS}/library.png` });
+
+  await stop();
+  site.closeAllConnections();
+  await new Promise((r) => site.close(r));
+  await a.context.setOffline(true);
+  await a.page.reload();
+  await a.page.getByText('· offline').waitFor();
+  await a.page.getByRole('link', { name: 'The Keeper’s Notebook' }).click();
+  const image = a.page.locator('#article-body img');
+  await image.waitFor();
+  await a.page.waitForFunction(() => document.querySelector('#article-body img').naturalWidth > 100);
+  assert.equal(await a.page.evaluate(() => window.hacked), undefined);
+  assert.equal(await a.page.getByText('relative link').getAttribute('href'), `${SITE}/other`);
+  if (SHOTS) await a.page.screenshot({ path: `${SHOTS}/reader.png` });
+  await a.page.getByRole('link', { name: 'note', exact: true }).click();
+  await a.page.waitForFunction(() => scrollY > 500);
+  await a.page.evaluate(() => scrollTo(0, 900));
+  await a.page.waitForTimeout(700);
+  const y = await a.page.evaluate(() => scrollY);
+  await a.page.reload();
+  await a.page.waitForFunction((y) => Math.abs(scrollY - y) < 40, y);
+  await a.page.click('#back');
+  await a.page.getByText('min left').waitFor();
+  await a.page.getByRole('link', { name: 'The Keeper’s Notebook' }).click();
+  await a.page.waitForFunction((y) => Math.abs(scrollY - y) < 40, y);
+  step('with server, site and network all gone: opens, reads, shows images, keeps the place');
+
+  await a.page.getByRole('link', { name: 'Library' }).click();
+  await a.page.fill('#search', 'zebras');
+  assert.equal(await a.page.locator('#list li').count(), 1);
+  await a.page.fill('#search', '');
+  await a.page.locator('#list li', { hasText: 'Café' }).getByText('Archive').click();
+  await a.page.waitForFunction(() => document.querySelectorAll('#list li').length === 3);
+  await a.page.locator('#list li', { hasText: 'PDF' }).getByText('Delete').click();
+  await a.page.waitForFunction(() => document.querySelectorAll('#list li').length === 2);
+  await a.page.getByText('Undo').click();
+  await a.page.waitForFunction(() => document.querySelectorAll('#list li').length === 3);
+  await a.page.locator('#list li', { hasText: 'PDF' }).getByText('Delete').click();
+  step('search, archive, delete and undo offline');
+
+  stop = await start(PORT, env);
+  await a.context.setOffline(false);
+  await a.page.reload();
+  await a.page.getByText('· up to date').waitFor();
+  const b = await device({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
+  await b.page.getByRole('link', { name: 'The Keeper’s Notebook' }).waitFor();
+  await b.page.getByText('· up to date').waitFor();
+  assert.equal(await b.page.locator('#list li').count(), 1);
+  await b.page.getByRole('button', { name: 'Archive', exact: true }).first().click();
+  await b.page.getByRole('link', { name: 'Café' }).waitFor();
+  assert.equal(await b.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  step('offline changes reach a second device after a server restart');
+  if (SHOTS) {
+    await b.page.click('[data-tab=unread]');
+    await b.page.screenshot({ path: `${SHOTS}/phone.png` });
+    await b.page.getByRole('link', { name: 'The Keeper’s Notebook' }).click();
+    await b.page.waitForTimeout(300);
+    await b.page.evaluate(() => scrollTo(0, 0));
+    await b.page.screenshot({ path: `${SHOTS}/phone-reader.png` });
+  }
+  await stop();
+
+  rmSync(dir, { recursive: true });
+  stop = await start(PORT, env);
+  await a.page.reload();
+  await a.page.getByText('2 on this device').waitFor();
+  await a.page.getByText('· up to date').waitFor();
+  const restored = JSON.parse(readFileSync(path.join(dir, 'library.json'), 'utf8')).articles;
+  assert.equal(Object.values(restored).filter((x) => x.title === 'Café').length, 1);
+  step('a server that lost its data is refilled from a device');
+  await stop();
+
+  stop = await start(PORT, { APP_PASSWORD: '', ALLOW_PRIVATE_NETWORK: '' });
+  for (const target of [`${APP}/`, 'http://169.254.169.254/', 'http://[::1]/', 'http://2130706433/', 'file:///etc/passwd']) {
+    assert.equal((await fetch(`${APP}/api/fetch?url=${encodeURIComponent(target)}`)).status, 400, target);
+  }
+  assert.equal((await fetch(`${APP}/api/articles`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  await stop();
+  step('refuses private network addresses and cross-site calls');
+} catch (err) {
+  console.log('Page showed:', (await lastPage?.innerText('body').catch(() => '') || '').slice(0, 1500));
+  throw err;
+} finally {
+  await browser?.close();
+  for (const child of running) child.kill();
+  site.close();
+  rmSync(dir, { recursive: true, force: true });
+}

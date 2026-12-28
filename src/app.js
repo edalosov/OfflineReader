@@ -1,0 +1,350 @@
+import { request } from './api.js';
+import { unpack } from './capture.js';
+import * as store from './store.js';
+import { sync } from './sync.js';
+
+const $ = (id) => document.getElementById(id);
+function h(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children.filter((c) => c != null));
+  return el;
+}
+
+let tab = 'unread';
+let articles = [];
+let signedOut = false;
+let offline = false;
+let syncing = false;
+let open = null; // { id, urls } while reading
+
+// ---------- syncing ----------
+
+async function runSync() {
+  if (signedOut) return;
+  syncing = true;
+  renderStatus();
+  try {
+    await sync(refresh);
+    offline = false;
+  } catch (err) {
+    if (err.status === 401) {
+      signedOut = true;
+      showView();
+    } else {
+      offline = true;
+      if (err.status !== 0) console.error(err);
+    }
+  }
+  syncing = false;
+  await refresh();
+}
+async function refresh() {
+  articles = (await store.all()).filter((a) => !a.deleted).sort((a, b) => b.addedAt - a.addedAt);
+  renderList();
+  renderStatus();
+}
+async function change(id, fields) {
+  await store.update(id, (a) => ({ ...a, ...fields, changed: Date.now() }));
+  await refresh();
+  runSync();
+}
+
+// ---------- adding ----------
+
+function findUrl(text) {
+  const match = /https?:\/\/\S+/i.exec(text)?.[0] || text.trim();
+  try {
+    const url = new URL(/^https?:/i.test(match) ? match : `https://${match}`);
+    if (!url.hostname.includes('.') && url.hostname !== 'localhost') return null;
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^utm_|^(fbclid|gclid|mc_cid|mc_eid)$/.test(key)) url.searchParams.delete(key);
+    }
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+async function add(text) {
+  const url = findUrl(text);
+  if (!url) return say('That doesn’t look like a link.');
+  const plain = (u) => u.split('#')[0].replace(/\/$/, '');
+  await refresh();
+  const existing = articles.find((a) => plain(a.url) === plain(url));
+  if (existing) {
+    if (existing.status === 'failed') return retry(existing.id);
+    say('Already saved.');
+    setTab(existing.archived ? 'archive' : 'unread');
+    return true;
+  }
+  await store.put({
+    id: newId(), url, title: url.replace(/^https?:\/\/(www\.)?/, ''), status: 'queued',
+    addedAt: Date.now(), archived: false, progress: 0,
+  });
+  setTab('unread');
+  await refresh();
+  navigator.storage?.persist?.(); // ask the browser not to clear the library when space is low
+  runSync();
+  return true;
+}
+// crypto.randomUUID only exists on https and localhost.
+function newId() {
+  const hex = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+async function retry(id) {
+  await store.update(id, (a) => ({ ...a, status: 'queued', error: undefined }));
+  await refresh();
+  runSync();
+  return true;
+}
+
+// ---------- removing, with undo ----------
+
+async function remove(id) {
+  // Kept on this device until the undo time is over, then marked for deletion everywhere.
+  const article = articles.find((a) => a.id === id);
+  await store.update(id, (a) => ({ ...a, deleted: true }));
+  await refresh();
+  const timer = setTimeout(runSync, 6000);
+  say(`Deleted “${article.title.slice(0, 40)}”`, 'Undo', async () => {
+    clearTimeout(timer);
+    await store.update(id, (a) => ({ ...a, deleted: false }));
+    await refresh();
+  });
+}
+
+// ---------- list ----------
+
+function setTab(next) {
+  tab = next;
+  for (const button of document.querySelectorAll('[data-tab]')) {
+    button.setAttribute('aria-pressed', button.dataset.tab === tab);
+  }
+  renderList();
+}
+
+function renderList() {
+  const terms = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = articles.filter((a) => {
+    if (!terms.length) return a.archived === (tab === 'archive');
+    const haystack = `${a.title} ${a.site || ''} ${a.byline || ''} ${a.text || ''}`.toLowerCase();
+    return terms.every((t) => haystack.includes(t)); // search looks in both tabs
+  });
+  $('list').replaceChildren(...shown.map(row));
+  $('empty').hidden = shown.length > 0;
+  $('empty').textContent = terms.length ? 'Nothing matches that search.'
+    : tab === 'archive' ? 'Articles you archive after reading are kept here.'
+    : articles.length ? 'All read. Paste a link above to save something new.'
+    : 'Paste a link above. The text and pictures are saved here, ready to read without a connection.';
+}
+
+function row(a) {
+  const ready = a.status === 'ready';
+  const minutes = Math.max(1, Math.round((a.words || 0) / 230));
+  const left = a.progress > 0.02 && a.progress < 0.97 ? `${Math.max(1, Math.round(minutes * (1 - a.progress)))} min left` : `${minutes} min`;
+  const details = ready
+    ? [a.site, a.kind === 'pdf' ? 'PDF' : left].filter(Boolean).join(' · ')
+    : a.status === 'failed' ? a.error : offline ? 'Will be saved when you’re back online' : 'Saving…';
+  const title = ready
+    ? h('a', { href: `#/read/${a.id}`, textContent: a.title })
+    : h('span', { textContent: a.title });
+  const actions = h('div', { className: 'actions' },
+    ready ? h('button', { textContent: a.archived ? 'Move to unread' : 'Archive', onclick: () => change(a.id, { archived: !a.archived }) }) : null,
+    a.status === 'failed' ? h('button', { textContent: 'Try again', onclick: () => retry(a.id) }) : null,
+    a.status === 'failed' ? h('a', { textContent: 'Open original', href: a.url, target: '_blank', rel: 'noopener noreferrer' }) : null,
+    h('button', { textContent: 'Delete', onclick: () => remove(a.id) }));
+  return h('li', { className: a.status },
+    h('div', { className: 'body' },
+      h('h2', {}, title),
+      ready && a.excerpt ? h('p', { className: 'excerpt', textContent: a.excerpt }) : null,
+      h('p', { className: 'details', textContent: details }),
+      actions),
+    a.thumb ? h('img', { src: a.thumb, alt: '', width: 72, height: 72 }) : null);
+}
+
+function renderStatus() {
+  const ready = articles.filter((a) => a.status === 'ready');
+  const mb = ready.reduce((sum, a) => sum + (a.size || 0), 0) / 1e6;
+  const count = `${ready.length} on this device${ready.length ? `, ${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB` : ''}`;
+  const state = signedOut ? 'signed out' : offline ? 'offline' : syncing ? 'syncing…' : 'up to date';
+  $('status').textContent = `${count} · ${state}`;
+}
+
+// ---------- reading ----------
+
+async function openArticle(id) {
+  closeArticle();
+  const [article, bundle] = await Promise.all([store.get(id), store.content(id)]);
+  if (!article || !bundle || article.deleted) {
+    location.hash = '';
+    return;
+  }
+  const { html, blobs } = unpack(bundle);
+  const urls = blobs.map((b) => URL.createObjectURL(b));
+  open = { id, urls };
+  document.title = article.title;
+  $('original').href = article.url;
+  $('archive').textContent = article.archived ? 'Move to unread' : 'Archive';
+  $('article-title').textContent = article.title;
+  $('article-meta').textContent = [article.byline, article.site].filter(Boolean).join(' · ');
+  const body = $('article-body');
+  if (article.kind === 'pdf') {
+    body.replaceChildren(h('p', {}, h('a', { className: 'primary', href: urls[0], target: '_blank', textContent: 'Open PDF' })));
+  } else {
+    body.innerHTML = html; // cleaned by DOMPurify when it was captured
+    for (const img of body.querySelectorAll('img[data-asset]')) img.src = urls[img.dataset.asset];
+    for (const table of body.querySelectorAll('table')) {
+      const wrap = h('div', { className: 'scroll' });
+      table.replaceWith(wrap);
+      wrap.append(table);
+    }
+  }
+  // Finished articles start again from the top.
+  scrollTo(0, article.progress < 0.97 ? article.progress * scrollRange() : 0);
+  updateProgress();
+}
+function closeArticle() {
+  if (!open) return;
+  saveProgress.flush();
+  open.urls.forEach((u) => URL.revokeObjectURL(u));
+  open = null;
+  $('article-body').replaceChildren();
+  document.title = 'Offline Reader';
+}
+
+function goToLibrary() {
+  closeArticle(); // before the jump to the top, which would otherwise be saved as the reading place
+  location.hash = '';
+}
+
+const scrollRange = () => Math.max(1, document.documentElement.scrollHeight - innerHeight);
+function updateProgress() {
+  $('progress').style.transform = `scaleX(${Math.min(1, scrollY / scrollRange())})`;
+}
+const saveProgress = (() => {
+  let timer;
+  let pending;
+  const flush = () => {
+    clearTimeout(timer);
+    if (!pending) return;
+    const { id, progress } = pending;
+    pending = null;
+    store.update(id, (a) => ({ ...a, progress, changed: Date.now() }));
+  };
+  const schedule = () => {
+    pending = { id: open.id, progress: Math.min(1, scrollY / scrollRange()) };
+    clearTimeout(timer);
+    timer = setTimeout(flush, 500);
+  };
+  return Object.assign(schedule, { flush });
+})();
+
+// ---------- views ----------
+
+async function showView() {
+  const id = /^#\/read\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
+  // Signing in is needed to save and sync, never to read what is already here.
+  const login = signedOut && !id;
+  $('login').hidden = !login;
+  $('library').hidden = login || Boolean(id);
+  $('reader').hidden = !id;
+  if (id) await openArticle(id);
+  else {
+    closeArticle();
+    await refresh();
+    scrollTo(0, 0);
+    runSync();
+  }
+}
+
+let toastTimer;
+function say(message, action, onAction) {
+  $('toast').replaceChildren(
+    h('span', { textContent: message }),
+    ...(action ? [h('button', { textContent: action, onclick: () => { $('toast').hidden = true; onAction(); } })] : []));
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 5500);
+}
+
+const SIZES = [16, 18, 20, 22, 25, 28];
+function setSize(step) {
+  const index = Math.min(SIZES.length - 1, Math.max(0, step));
+  localStorage.size = index;
+  document.documentElement.style.setProperty('--text', `${SIZES[index]}px`);
+}
+
+// ---------- events ----------
+
+$('add').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('link').value;
+  $('link').value = ''; // cleared first, so the next link can be pasted straight away
+  if (!(await add(text)) && !$('link').value) $('link').value = text;
+};
+$('login').onsubmit = async (e) => {
+  e.preventDefault();
+  $('login-error').textContent = '';
+  try {
+    await request('POST', '/api/login', { password: $('password').value });
+    $('password').value = '';
+    signedOut = false;
+    showView();
+  } catch (err) {
+    $('login-error').textContent = err.status ? err.message : 'Can’t reach the server.';
+  }
+};
+$('search').oninput = renderList;
+document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+$('smaller').onclick = () => setSize(Number(localStorage.size) - 1);
+$('larger').onclick = () => setSize(Number(localStorage.size) + 1);
+$('archive').onclick = async () => {
+  const article = await store.get(open.id);
+  goToLibrary();
+  await change(article.id, { archived: !article.archived });
+};
+$('back').onclick = (e) => {
+  e.preventDefault();
+  goToLibrary();
+};
+$('article-body').onclick = (e) => {
+  const href = e.target.closest('a')?.getAttribute('href');
+  if (!href || href.startsWith('blob:')) return;
+  e.preventDefault();
+  if (href.startsWith('#')) {
+    const id = `user-content-${href.slice(1)}`;
+    [...e.currentTarget.querySelectorAll('[id], [name]')]
+      .find((el) => el.id === id || el.getAttribute('name') === id)?.scrollIntoView();
+  } else if (/^https?:/.test(href)) {
+    const link = h('a', { href, target: '_blank', rel: 'noopener noreferrer' });
+    link.click();
+  }
+};
+addEventListener('scroll', () => {
+  if (!open) return;
+  updateProgress();
+  saveProgress();
+}, { passive: true });
+addEventListener('hashchange', showView);
+addEventListener('online', runSync);
+addEventListener('offline', () => { offline = true; refresh(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveProgress.flush();
+  else runSync();
+});
+setInterval(() => { if (offline && !document.hidden) runSync(); }, 60_000);
+
+// ---------- start ----------
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+else $('insecure').hidden = false;
+history.scrollRestoration = 'manual';
+setSize(Number(localStorage.size ?? 2));
+setTab('unread');
+
+// Links arrive here from the phone's Share menu or the bookmark button.
+const params = new URLSearchParams(location.search);
+const shared = params.get('url') || params.get('text') || params.get('title');
+if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+if (shared) await add(shared);
+showView();

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Offline Reader</title>
+<meta name="theme-color" content="#f4f6f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14181d" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+
+<form id="login" hidden>
+  <h1>Offline Reader</h1>
+  <label for="password">Password</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <button class="primary">Sign in</button>
+  <p id="login-error" role="alert"></p>
+</form>
+
+<main id="library" hidden>
+  <header>
+    <h1>Offline Reader</h1>
+    <p id="status" role="status"></p>
+  </header>
+  <p id="insecure" hidden>This address isn’t secure (https), so the browser won’t open the app without a connection. See the README for how to set that up.</p>
+  <form id="add">
+    <input id="link" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Paste a link" aria-label="Link to save" required>
+    <button class="primary">Save</button>
+  </form>
+  <div id="filters">
+    <button data-tab="unread">Unread</button>
+    <button data-tab="archive">Archive</button>
+    <input id="search" type="search" placeholder="Search" aria-label="Search saved articles">
+  </div>
+  <ul id="list"></ul>
+  <p id="empty" hidden></p>
+</main>
+
+<div id="reader" hidden>
+  <nav>
+    <a id="back" href="#">Library</a>
+    <span class="gap"></span>
+    <button id="smaller" aria-label="Smaller text">A−</button>
+    <button id="larger" aria-label="Larger text">A+</button>
+    <a id="original" target="_blank" rel="noopener noreferrer">Original</a>
+    <button id="archive">Archive</button>
+    <div id="progress"></div>
+  </nav>
+  <article>
+    <h1 id="article-title"></h1>
+    <p id="article-meta"></p>
+    <div id="article-body"></div>
+  </article>
+</div>
+
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

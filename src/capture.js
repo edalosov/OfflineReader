@@ -1,0 +1,300 @@
+// Turns a link into a self-contained bundle: cleaned article HTML plus every
+// image, so nothing has to be loaded from the network when reading.
+import { Readability } from '@mozilla/readability';
+import DOMPurify from 'dompurify';
+import { ApiError, fetchRemote } from './api.js';
+
+const MAX_IMAGE_WIDTH = 1600;
+const MAX_IMAGES = 150;
+const MAX_BUNDLE = 35 * 1024 * 1024;
+const MIN_TEXT = 200;
+
+// ---------- bundle format: [header length][JSON header][asset bytes...] ----------
+
+export async function pack(header, blobs) {
+  const json = new TextEncoder().encode(
+    JSON.stringify({ ...header, assets: blobs.map((b) => ({ type: b.type, size: b.size })) }),
+  );
+  return new Blob([new Uint32Array([json.length]), json, ...blobs]).arrayBuffer();
+}
+export function unpack(buffer) {
+  const length = new Uint32Array(buffer, 0, 1)[0];
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, length)));
+  let offset = 4 + length;
+  const blobs = header.assets.map(({ type, size }) => {
+    const blob = new Blob([new Uint8Array(buffer, offset, size)], { type });
+    offset += size;
+    return blob;
+  });
+  return { ...header, blobs };
+}
+
+// ---------- capture ----------
+
+export async function capture(link) {
+  const page = await fetchRemote(link);
+  const site = new URL(page.url).hostname.replace(/^www\./, '');
+  const isPdf = page.type.includes('pdf') || startsWith(page.bytes, '%PDF-');
+  if (isPdf) {
+    const name = decodeSafe(new URL(page.url).pathname.split('/').pop()) || site;
+    const bundle = await pack({ html: '', text: name }, [new Blob([page.bytes], { type: 'application/pdf' })]);
+    return { bundle, meta: { kind: 'pdf', title: name.replace(/\.pdf$/i, ''), site, words: 0 } };
+  }
+
+  const doc = toDocument(page);
+  const article = extract(doc, page.url);
+  const { html, blobs, thumb } = await embedImages(article.html, page.url);
+  const text = toText(html);
+  if (text.length < MIN_TEXT && !blobs.length) {
+    throw new ApiError(422, 'No readable text on this page. It may need a login, or only load inside a full browser.');
+  }
+  return {
+    bundle: await pack({ html, text, thumb }, blobs),
+    meta: {
+      kind: 'article',
+      title: article.title || site,
+      byline: article.byline,
+      site: article.site || site,
+      excerpt: (article.excerpt || text).trim().slice(0, 300),
+      words: countWords(text),
+    },
+  };
+}
+
+function startsWith(bytes, text) {
+  return new TextDecoder('latin1').decode(bytes.slice(0, text.length)) === text;
+}
+function decodeSafe(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+function toDocument({ bytes, type, url }) {
+  const parse = (html) => new DOMParser().parseFromString(html, 'text/html');
+  if (type.startsWith('image/')) {
+    const doc = parse('<img>');
+    doc.querySelector('img').src = url;
+    doc.title = decodeSafe(new URL(url).pathname.split('/').pop());
+    return doc;
+  }
+  const text = decode(bytes, type);
+  if (/^text\/(plain|markdown)/.test(type)) {
+    const doc = parse('<article></article>');
+    for (const block of text.split(/\r?\n\s*\n/)) {
+      const p = doc.createElement('p');
+      for (const line of block.split(/\r?\n/)) p.append(line, doc.createElement('br'));
+      doc.querySelector('article').append(p);
+    }
+    doc.title = decodeSafe(new URL(url).pathname.split('/').pop());
+    return doc;
+  }
+  if (type && !/html|xml|text\//.test(type)) {
+    throw new ApiError(422, `This kind of file (${type.split(';')[0]}) can’t be saved for reading.`);
+  }
+  return parse(text);
+}
+
+function decode(bytes, type) {
+  const declared =
+    /charset=["']?([\w-]+)/.exec(type)?.[1] ||
+    /<meta[^>]+charset=["']?([\w-]+)/i.exec(new TextDecoder('latin1').decode(bytes.slice(0, 4096)))?.[1];
+  try {
+    return new TextDecoder(declared || 'utf-8').decode(bytes);
+  } catch {
+    return new TextDecoder().decode(bytes);
+  }
+}
+
+function extract(doc, pageUrl) {
+  // Resolve links against the page's own address before anything is moved around.
+  const base = new URL(doc.querySelector('base[href]')?.getAttribute('href') || '', pageUrl).href;
+  doc.querySelectorAll('base').forEach((el) => el.remove());
+  const resolve = (value) => {
+    try {
+      return new URL(value, base).href;
+    } catch {
+      return '';
+    }
+  };
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href');
+    if (!href.startsWith('#')) a.setAttribute('href', resolve(href));
+  }
+  // Many sites keep the real image only in <noscript>, next to a placeholder.
+  for (const ns of doc.querySelectorAll('noscript')) {
+    const inner = new DOMParser().parseFromString(ns.textContent, 'text/html').querySelector('img');
+    if (!inner || inner.width === 1) continue;
+    const before = ns.previousElementSibling;
+    const placeholder = before?.matches('img') ? before : before?.querySelector('img');
+    if (placeholder && !before.textContent.trim()) before.remove();
+    ns.replaceWith(doc.importNode(inner));
+  }
+  for (const img of doc.querySelectorAll('img')) {
+    const src = bestSource(img);
+    for (const { name } of [...img.attributes]) {
+      if (!['alt', 'class', 'id', 'width', 'height'].includes(name)) img.removeAttribute(name);
+    }
+    if (src) img.setAttribute('src', src.startsWith('data:') ? src : resolve(src));
+    else img.remove();
+  }
+  doc.querySelectorAll('picture source').forEach((el) => el.remove());
+
+  const title = doc.title.trim();
+  const fallback = doc.body.cloneNode(true);
+  const parsed = new Readability(doc, { keepClasses: false }).parse();
+  if (parsed?.content && parsed.textContent.trim().length >= MIN_TEXT) {
+    return {
+      html: parsed.content,
+      title: parsed.title?.trim() || title,
+      byline: parsed.byline?.trim(),
+      site: parsed.siteName?.trim(),
+      excerpt: parsed.excerpt?.trim(),
+    };
+  }
+  // Not article-shaped: keep the whole page's text minus the furniture around it.
+  fallback.querySelectorAll('nav, footer, script, style, noscript, template, [hidden], [aria-hidden=true]')
+    .forEach((el) => el.remove());
+  return { html: fallback.innerHTML, title };
+}
+
+function bestSource(img) {
+  const sets = [
+    img.getAttribute('data-srcset'),
+    img.getAttribute('srcset'),
+    ...[...(img.closest('picture')?.querySelectorAll('source') || [])]
+      .map((s) => s.getAttribute('data-srcset') || s.getAttribute('srcset')),
+  ].filter((s) => s && !s.trim().startsWith('data:'));
+  let best;
+  for (const set of sets) {
+    for (const [, url, size, unit] of set.matchAll(/(\S*[^\s,])(?:\s+([\d.]+)([wx]))?\s*(?:,|$)/g)) {
+      const width = unit === 'w' ? Number(size) : unit === 'x' ? Number(size) * 800 : 800;
+      // The smallest one that is still sharp enough, otherwise the largest there is.
+      const better = !best || (best.width < MAX_IMAGE_WIDTH ? width > best.width : width >= MAX_IMAGE_WIDTH && width < best.width);
+      if (better) best = { url, width };
+    }
+    if (best) break;
+  }
+  if (best) return best.url;
+  for (const name of ['data-src', 'data-original', 'data-lazy-src', 'data-url', 'src']) {
+    const value = img.getAttribute(name);
+    // Tiny data: images are loading placeholders.
+    if (value && !(value.startsWith('data:') && value.length < 1000)) return value;
+  }
+}
+
+async function embedImages(dirty, pageUrl) {
+  const root = DOMPurify.sanitize(dirty, {
+    RETURN_DOM: true,
+    USE_PROFILES: { html: true, mathMl: true },
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'select', 'textarea', 'video', 'audio', 'dialog'],
+    FORBID_ATTR: ['style', 'class', 'srcset', 'background', 'popover', 'popovertarget'],
+    SANITIZE_NAMED_PROPS: true, // prefixes ids, so articles can't clash with the app's own
+  });
+  const images = [...root.querySelectorAll('img')];
+  const bySource = new Map();
+  for (const img of images) {
+    const src = img.getAttribute('src');
+    if (src && !bySource.has(src) && bySource.size < MAX_IMAGES) bySource.set(src, null);
+  }
+  const queue = [...bySource.keys()];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let src; (src = queue.shift()); ) {
+      try {
+        bySource.set(src, await loadImage(src));
+      } catch (err) {
+        // A missing picture is fine; losing the connection or session is not.
+        if (err.status === 0 || err.status === 401) throw err;
+      }
+    }
+  }));
+
+  const blobs = [];
+  let size = 0;
+  let thumb;
+  for (const img of images) {
+    const image = bySource.get(img.getAttribute('src'));
+    img.removeAttribute('src');
+    if (!image || (image.width <= 2 && image.height <= 2) || size + image.blob.size > MAX_BUNDLE) {
+      const alt = img.getAttribute('alt')?.trim();
+      if (alt) {
+        const note = document.createElement('em');
+        note.textContent = `[Image: ${alt}]`;
+        img.replaceWith(note);
+      } else img.remove();
+      continue;
+    }
+    if (image.index === undefined) {
+      image.index = blobs.push(image.blob) - 1;
+      size += image.blob.size;
+    }
+    img.setAttribute('data-asset', image.index);
+    if (image.width) {
+      img.setAttribute('width', image.width);
+      img.setAttribute('height', image.height);
+    }
+    if (!thumb && image.width >= 200 && image.height >= 120) thumb = image.thumb;
+  }
+  const pageBase = pageUrl.split('#')[0];
+  for (const a of root.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href');
+    if (href.startsWith(`${pageBase}#`)) a.setAttribute('href', href.slice(pageBase.length));
+  }
+  return { html: root.innerHTML, blobs, thumb };
+}
+
+async function loadImage(src) {
+  let blob;
+  if (src.startsWith('data:')) {
+    const [, type, base64, data] = /^data:([^;,]*)[^,]*?(;base64)?,(.*)$/s.exec(src) || [];
+    if (!type?.startsWith('image/')) throw new Error('not an image');
+    const raw = base64 ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) : decodeURIComponent(data);
+    blob = new Blob([raw], { type });
+  } else {
+    const { bytes, type } = await fetchRemote(src);
+    if (/html|json/.test(type)) throw new Error('not an image');
+    const svg = type.includes('svg') || /\.svg($|\?)/i.test(src);
+    blob = new Blob([bytes], { type: svg ? 'image/svg+xml' : type.split(';')[0] });
+  }
+  if (blob.type === 'image/svg+xml') return { blob };
+
+  const bitmap = await createImageBitmap(blob);
+  const { width: w, height: h } = bitmap;
+  const scale = Math.min(1, MAX_IMAGE_WIDTH / w);
+  const width = Math.round(w * scale);
+  const height = Math.max(1, Math.round(h * scale));
+  // GIFs may be animated, and small files gain nothing from re-encoding.
+  if (blob.type !== 'image/gif' && (scale < 1 || blob.size > 150_000)) {
+    const smaller = await encode(draw(bitmap, 0, 0, w, h, width, height), 0.82);
+    if (smaller && smaller.size < blob.size) blob = smaller;
+  }
+  const side = Math.min(w, h);
+  const thumb = draw(bitmap, (w - side) / 2, (h - side) / 2, side, side, 144, 144).toDataURL('image/jpeg', 0.7);
+  bitmap.close();
+  return { blob, width, height, thumb };
+}
+function draw(bitmap, sx, sy, sw, sh, width, height) {
+  const canvas = Object.assign(document.createElement('canvas'), { width, height });
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, width, height);
+  return canvas;
+}
+// Safari can't write WebP and returns PNG instead, which keeps transparency; the
+// caller only uses the result when it is smaller than the original.
+const encode = (canvas, quality) => new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+
+function toText(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('p, li, br, h1, h2, h3, h4, h5, h6, td, th, blockquote, figcaption, pre, div')
+    .forEach((el) => el.append(' '));
+  return doc.body.textContent.replace(/\s+/g, ' ').trim();
+}
+function countWords(text) {
+  if (!Intl.Segmenter) return text.split(' ').length;
+  let n = 0;
+  for (const s of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)) if (s.isWordLike) n++;
+  return n;
+}
