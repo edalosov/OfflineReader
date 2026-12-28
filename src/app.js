@@ -14,6 +14,7 @@ let tab = 'unread';
 let articles = [];
 let signedOut = false;
 let offline = false;
+let problem = ''; // what the server says is wrong, such as unfinished setup
 let syncing = false;
 let open = null; // { id, urls } while reading
 
@@ -26,12 +27,14 @@ async function runSync() {
   try {
     await sync(refresh);
     offline = false;
+    problem = '';
   } catch (err) {
     if (err.status === 401) {
       signedOut = true;
       showView();
     } else {
-      offline = true;
+      offline = !err.status;
+      problem = err.status ? err.message : '';
       if (err.status !== 0) console.error(err);
     }
   }
@@ -166,7 +169,7 @@ function renderStatus() {
   const ready = articles.filter((a) => a.status === 'ready');
   const mb = ready.reduce((sum, a) => sum + (a.size || 0), 0) / 1e6;
   const count = `${ready.length} on this device${ready.length ? `, ${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB` : ''}`;
-  const state = signedOut ? 'signed out' : offline ? 'offline' : syncing ? 'syncing…' : 'up to date';
+  const state = signedOut ? 'signed out' : problem ? problem : offline ? 'offline' : syncing ? 'syncing…' : 'up to date';
   $('status').textContent = `${count} · ${state}`;
 }
 
@@ -286,7 +289,7 @@ $('login').onsubmit = async (e) => {
   e.preventDefault();
   $('login-error').textContent = '';
   try {
-    await request('POST', '/api/login', { password: $('password').value });
+    await request('POST', 'login', { password: $('password').value });
     $('password').value = '';
     signedOut = false;
     showView();
@@ -332,7 +335,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) saveProgress.flush();
   else runSync();
 });
-setInterval(() => { if (offline && !document.hidden) runSync(); }, 60_000);
+setInterval(() => { if ((offline || problem) && !document.hidden) runSync(); }, 60_000);
 
 // ---------- start ----------
 

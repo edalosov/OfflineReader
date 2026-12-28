@@ -1,12 +1,15 @@
 // Runs the real server and a real browser against a small fake website.
+// With DATABASE_URL set it tests the Postgres storage, and WIPES that database's reader_ tables.
 // Needs Playwright with Chromium: npm i -D playwright && npx playwright install chromium
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import pg from 'pg';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const SHOTS = process.env.SHOTS;
@@ -19,7 +22,7 @@ const pages = {
     ${`<p>${para.repeat(8)}</p>`.repeat(8)}<p id="note">Footnote about zebras. ${para.repeat(3)}</p></article>`],
   '/latin': ['text/html; charset=iso-8859-1', Buffer.from(`<title>Caf\u00e9</title><article>${`<p>Un caf\u00e9 tr\u00e8s fort. ${para.repeat(3)}</p>`.repeat(4)}</article>`, 'latin1')],
   '/empty': ['text/html', '<title>App</title><div id="root"></div>'],
-  '/doc.pdf': ['application/pdf', '%PDF-1.4 fake'],
+  '/doc.pdf': ['application/pdf', Buffer.concat([Buffer.from('%PDF-1.4 fake'), randomBytes(8_000_000)])],
   '/pic.png': ['image/png', png],
 };
 const site = http.createServer((req, res) => {
@@ -29,27 +32,37 @@ const site = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': hit[0] }).end(hit[1]);
 });
 await new Promise((r) => site.listen(0, '127.0.0.1', r));
-const SITE = `http://localhost:${site.address().port}`;
+const SITE_PORT = site.address().port;
+const SITE = `http://localhost:${SITE_PORT}`;
 
 const dir = mkdtempSync(path.join(tmpdir(), 'reader-'));
 const running = new Set();
 async function start(port, env) {
-  const child = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, PORT: port, DATA_DIR: dir, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, ['bin/local.mjs'], { env: { ...process.env, PORT: port, DATA_DIR: dir, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
   running.add(child);
   await new Promise((r) => child.stdout.once('data', r));
   return () => new Promise((r) => { running.delete(child); child.once('exit', r); child.kill(); });
 }
-const PORT = 3987;
+const PORT = Number(process.env.TEST_PORT) || 3987;
+const DB = process.env.DATABASE_URL;
+async function wipe() {
+  if (!DB) return rmSync(dir, { recursive: true });
+  const client = new pg.Client(DB);
+  await client.connect();
+  await client.query('DROP TABLE IF EXISTS reader_library, reader_articles, reader_parts, reader_login_failures');
+  await client.end();
+}
 const APP = `http://localhost:${PORT}`;
 const env = { APP_PASSWORD: 'correct horse', ALLOW_PRIVATE_NETWORK: '1' };
 let browser;
 let lastPage;
 const step = (name) => console.log(`ok - ${name}`);
 try {
+  if (DB) await wipe();
   let stop = await start(PORT, env);
-  assert.equal((await fetch(`${APP}/api/articles`)).status, 401);
-  assert.equal((await fetch(`${APP}/api/fetch?url=${SITE}/story`)).status, 401);
-  assert.equal((await fetch(`${APP}/..%2fserver.mjs`)).status, 404);
+  assert.equal((await fetch(`${APP}/api?path=articles`)).status, 401);
+  assert.equal((await fetch(`${APP}/api?path=fetch&url=${SITE}/story`)).status, 401);
+  assert.equal((await fetch(`${APP}/..%2fpackage.json`)).status, 404);
   step('nothing is reachable without the password');
 
   browser = await chromium.launch();
@@ -124,10 +137,31 @@ try {
   await a.page.locator('#list li', { hasText: 'PDF' }).getByText('Delete').click();
   step('search, archive, delete and undo offline');
 
+  await new Promise((r) => site.listen(SITE_PORT, '127.0.0.1', r));
   stop = await start(PORT, env);
   await a.context.setOffline(false);
   await a.page.reload();
   await a.page.getByText('· up to date').waitFor();
+  const pdfHash = createHash('sha256').update(pages['/doc.pdf'][1]).digest('hex');
+  await save(a.page, `${SITE}/doc.pdf`);
+  await a.page.getByRole('link', { name: 'doc', exact: true }).waitFor();
+  await a.page.getByText('· up to date').waitFor();
+  const d = await device({});
+  await d.page.getByRole('link', { name: 'doc', exact: true }).click();
+  await d.page.getByText('Open PDF').waitFor();
+  assert.equal(await d.page.evaluate(async () => {
+    const db = await new Promise((r) => { const q = indexedDB.open('offline-reader'); q.onsuccess = () => r(q.result); });
+    const all = await new Promise((r) => { const q = db.transaction('content').objectStore('content').getAll(); q.onsuccess = () => r(q.result); });
+    const big = all.find((x) => x.byteLength > 5e6);
+    const start = 4 + new Uint32Array(big, 0, 1)[0];
+    const hash = await crypto.subtle.digest('SHA-256', big.slice(start));
+    return [...new Uint8Array(hash)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  }), pdfHash);
+  step('an 8 MB file arrives intact on another device');
+  await a.page.locator('#list li', { hasText: 'PDF' }).getByText('Delete').click();
+  await a.page.waitForTimeout(6500);
+  await a.page.getByText('· up to date').waitFor();
+  await d.context.close();
   const b = await device({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
   await b.page.getByRole('link', { name: 'The Keeper’s Notebook' }).waitFor();
   await b.page.getByText('· up to date').waitFor();
@@ -146,21 +180,21 @@ try {
   }
   await stop();
 
-  rmSync(dir, { recursive: true });
+  await wipe();
   stop = await start(PORT, env);
   await a.page.reload();
   await a.page.getByText('2 on this device').waitFor();
   await a.page.getByText('· up to date').waitFor();
-  const restored = JSON.parse(readFileSync(path.join(dir, 'library.json'), 'utf8')).articles;
-  assert.equal(Object.values(restored).filter((x) => x.title === 'Café').length, 1);
+  const c = await device({});
+  await c.page.getByText('2 on this device').waitFor();
   step('a server that lost its data is refilled from a device');
   await stop();
 
   stop = await start(PORT, { APP_PASSWORD: '', ALLOW_PRIVATE_NETWORK: '' });
   for (const target of [`${APP}/`, 'http://169.254.169.254/', 'http://[::1]/', 'http://2130706433/', 'file:///etc/passwd']) {
-    assert.equal((await fetch(`${APP}/api/fetch?url=${encodeURIComponent(target)}`)).status, 400, target);
+    assert.equal((await fetch(`${APP}/api?path=fetch&url=${encodeURIComponent(target)}`)).status, 400, target);
   }
-  assert.equal((await fetch(`${APP}/api/articles`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  assert.equal((await fetch(`${APP}/api?path=articles`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
   await stop();
   step('refuses private network addresses and cross-site calls');
 } catch (err) {

@@ -7,7 +7,7 @@
 //   changed  timestamp of an archive/progress change not yet pushed
 //   deleted  waiting to be deleted on the server
 //   text, thumb  search text and preview, taken from the bundle
-import { request } from './api.js';
+import { downloadContent, request, uploadContent } from './api.js';
 import { capture, unpack } from './capture.js';
 import * as store from './store.js';
 
@@ -33,7 +33,7 @@ export async function sync(onChange) {
 // One tab at a time, where the browser supports locks (they need https or localhost).
 const exclusive = (fn) => (navigator.locks ? navigator.locks.request('sync', fn) : fn());
 
-const fetchLibrary = async () => (await request('GET', '/api/articles')).json();
+const fetchLibrary = async () => (await request('GET', 'articles')).json();
 
 async function pass(onChange) {
   // A different library id means the server started over: send it everything we have.
@@ -45,7 +45,7 @@ async function pass(onChange) {
 
   for (const article of await store.all()) {
     if (article.deleted) {
-      if (article.uploaded) await request('DELETE', `/api/articles/${article.id}`);
+      if (article.uploaded) await request('DELETE', `articles/${article.id}`);
       await store.remove(article.id);
     } else if (article.status === 'ready' && !article.uploaded) await upload(article);
     else if (article.changed) await pushState(article);
@@ -64,7 +64,7 @@ async function pass(onChange) {
       continue;
     }
     try {
-      const bundle = await (await request('GET', `/api/articles/${r.id}/content`)).arrayBuffer();
+      const bundle = await downloadContent(r.id, r.size);
       const { text, thumb } = unpack(bundle);
       await store.put({ ...r, status: 'ready', uploaded: true, text, thumb }, bundle);
     } catch (err) {
@@ -95,14 +95,14 @@ async function pass(onChange) {
 }
 
 async function upload(article) {
-  await request('PUT', `/api/articles/${article.id}/content`, await store.content(article.id));
+  await uploadContent(article.id, await store.content(article.id));
   const { text, thumb, ...meta } = article;
-  await request('PUT', `/api/articles/${article.id}`, meta);
+  await request('PUT', `articles/${article.id}`, meta);
   await store.update(article.id, (a) => ({ ...a, uploaded: true, changed: a.changed === article.changed ? 0 : a.changed }));
 }
 async function pushState(article) {
   try {
-    await request('PATCH', `/api/articles/${article.id}`, { archived: article.archived, progress: article.progress });
+    await request('PATCH', `articles/${article.id}`, { archived: article.archived, progress: article.progress });
   } catch (err) {
     if (err.status !== 404) throw err;
   }
