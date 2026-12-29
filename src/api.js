@@ -7,7 +7,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request(method, path, body, params = {}) {
+export async function request(method, path, body, params = {}, timeout = 60_000) {
   const binary = body instanceof ArrayBuffer;
   let res;
   try {
@@ -15,12 +15,16 @@ export async function request(method, path, body, params = {}) {
       method,
       headers: body ? { 'Content-Type': binary ? 'application/octet-stream' : 'application/json' } : {},
       body: body && (binary ? body : JSON.stringify(body)),
+      signal: AbortSignal.timeout(timeout),
     });
-  } catch {
+  } catch (err) {
+    // A site that hangs is that link's problem; anything else means there's no connection.
+    if (path === 'fetch' && err.name === 'TimeoutError') throw new ApiError(504, 'The site took too long to answer.');
     throw new ApiError(0, 'Offline');
   }
   if (!res.ok) {
     const { error } = await res.json().catch(() => ({}));
+    if (!error && path === 'fetch') throw new ApiError(res.status, 'The site took too long to answer.');
     // Hosting platforms answer 502/503 without our JSON while the server restarts.
     throw new ApiError(error ? res.status : 0, error || 'The server isn’t answering.');
   }
@@ -45,8 +49,8 @@ export async function downloadContent(id, size) {
   return whole.buffer;
 }
 
-export async function fetchRemote(url) {
-  const res = await request('GET', 'fetch', null, { url });
+export async function fetchRemote(url, timeout = 45_000) {
+  const res = await request('GET', 'fetch', null, { url }, timeout);
   const header = (name) => decodeURIComponent(res.headers.get(name) || '');
   let bytes;
   try {

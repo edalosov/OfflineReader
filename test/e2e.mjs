@@ -21,11 +21,13 @@ const pages = {
     <script>window.hacked=1</script><p onclick="window.hacked=1">${para.repeat(8)} <a href="/other">relative link</a> <a href="#note">note</a></p>
     ${`<p>${para.repeat(8)}</p>`.repeat(8)}<p id="note">Footnote about zebras. ${para.repeat(3)}</p></article>`],
   '/latin': ['text/html; charset=iso-8859-1', Buffer.from(`<title>Caf\u00e9</title><article>${`<p>Un caf\u00e9 tr\u00e8s fort. ${para.repeat(3)}</p>`.repeat(4)}</article>`, 'latin1')],
+  '/slow': ['text/html', `<title>Slow Pictures</title><article>${`<p>${para.repeat(4)}</p>`.repeat(4)}<img src="/hangs.png" alt="Never arrives"></article>`],
   '/empty': ['text/html', '<title>App</title><div id="root"></div>'],
   '/doc.pdf': ['application/pdf', Buffer.concat([Buffer.from('%PDF-1.4 fake'), randomBytes(8_000_000)])],
   '/pic.png': ['image/png', png],
 };
 const site = http.createServer((req, res) => {
+  if (req.url === '/hangs.png') return; // never answers
   if (req.url === '/moved') return res.writeHead(302, { Location: '/story' }).end();
   const hit = pages[req.url];
   if (!hit) return res.writeHead(404).end();
@@ -187,8 +189,21 @@ try {
   await a.page.getByText('· up to date').waitFor();
   const c = await device({});
   await c.page.getByText('2 on this device').waitFor();
+  await save(c.page, `${SITE}/slow`);
+  await c.page.getByRole('link', { name: 'Slow Pictures' }).waitFor({ timeout: 15_000 });
+  step('a picture that never loads doesn’t hold up the article');
   step('a server that lost its data is refilled from a device');
   await stop();
+
+  if (!DB) {
+    stop = await start(PORT, { ...env, VERCEL: '1' });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(APP);
+    await save(page, `${SITE}/story`);
+    await page.getByText('Not saved yet: Setup isn’t finished').waitFor({ timeout: 8000 });
+    await stop();
+    step('unfinished setup is explained on the waiting link');
+  }
 
   stop = await start(PORT, { APP_PASSWORD: '', ALLOW_PRIVATE_NETWORK: '' });
   for (const target of [`${APP}/`, 'http://169.254.169.254/', 'http://[::1]/', 'http://2130706433/', 'file:///etc/passwd']) {

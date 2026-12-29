@@ -147,7 +147,9 @@ function row(a) {
   const left = a.progress > 0.02 && a.progress < 0.97 ? `${Math.max(1, Math.round(minutes * (1 - a.progress)))} min left` : `${minutes} min`;
   const details = ready
     ? [a.site, a.kind === 'pdf' ? 'PDF' : left].filter(Boolean).join(' · ')
-    : a.status === 'failed' ? a.error : offline ? 'Will be saved when you’re back online' : 'Saving…';
+    : a.status === 'failed' ? a.error 
+    : problem ? `Not saved yet: ${problem}`
+    : offline ? 'Will be saved when you’re back online' : 'Saving…';
   const title = ready
     ? h('a', { href: `#/read/${a.id}`, textContent: a.title })
     : h('span', { textContent: a.title });

@@ -8,6 +8,9 @@ const MAX_IMAGE_WIDTH = 1600;
 const MAX_IMAGES = 150;
 const MAX_BUNDLE = 35 * 1024 * 1024;
 const MIN_TEXT = 200;
+// Slow pictures are left out rather than holding up the article.
+const IMAGE_TIMEOUT = 10_000;
+const ALL_IMAGES_TIMEOUT = 45_000;
 
 // ---------- bundle format: [header length][JSON header][asset bytes...] ----------
 
@@ -200,8 +203,9 @@ async function embedImages(dirty, pageUrl) {
     if (src && !bySource.has(src) && bySource.size < MAX_IMAGES) bySource.set(src, null);
   }
   const queue = [...bySource.keys()];
+  const deadline = Date.now() + ALL_IMAGES_TIMEOUT;
   await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let src; (src = queue.shift()); ) {
+    for (let src; Date.now() < deadline && (src = queue.shift()); ) {
       try {
         bySource.set(src, await loadImage(src));
       } catch (err) {
@@ -253,7 +257,7 @@ async function loadImage(src) {
     const raw = base64 ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) : decodeURIComponent(data);
     blob = new Blob([raw], { type });
   } else {
-    const { bytes, type } = await fetchRemote(src);
+    const { bytes, type } = await fetchRemote(src, IMAGE_TIMEOUT);
     if (/html|json/.test(type)) throw new Error('not an image');
     const svg = type.includes('svg') || /\.svg($|\?)/i.test(src);
     blob = new Blob([bytes], { type: svg ? 'image/svg+xml' : type.split(';')[0] });
