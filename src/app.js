@@ -2,6 +2,7 @@ import { request } from './api.js';
 import { unpack } from './capture.js';
 import * as store from './store.js';
 import { sync } from './sync.js';
+import { OTHER, THEMES, themeOf } from './themes.js';
 
 const $ = (id) => document.getElementById(id);
 function h(tag, props = {}, ...children) {
@@ -11,6 +12,7 @@ function h(tag, props = {}, ...children) {
 }
 
 let tab = 'unread';
+let theme = ''; // '' shows every theme
 let articles = [];
 let signedOut = false;
 let offline = false;
@@ -120,6 +122,7 @@ async function remove(id) {
 
 function setTab(next) {
   tab = next;
+  theme = '';
   for (const button of document.querySelectorAll('[data-tab]')) {
     button.setAttribute('aria-pressed', button.dataset.tab === tab);
   }
@@ -128,10 +131,12 @@ function setTab(next) {
 
 function renderList() {
   const terms = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const inTab = articles.filter((a) => a.archived === (tab === 'archive'));
+  renderThemes(inTab, terms.length > 0);
   const shown = articles.filter((a) => {
-    if (!terms.length) return a.archived === (tab === 'archive');
+    if (!terms.length) return inTab.includes(a) && (!theme || (a.status === 'ready' && themeOf(a) === theme));
     const haystack = `${a.title} ${a.site || ''} ${a.byline || ''} ${a.text || ''}`.toLowerCase();
-    return terms.every((t) => haystack.includes(t)); // search looks in both tabs
+    return terms.every((t) => haystack.includes(t)); // search looks in both tabs and all themes
   });
   $('list').replaceChildren(...shown.map(row));
   $('empty').hidden = shown.length > 0;
@@ -139,6 +144,41 @@ function renderList() {
     : tab === 'archive' ? 'Articles you archive after reading are kept here.'
     : articles.length ? 'All read. Paste a link above to save something new.'
     : 'Paste a link above. The text and pictures are saved here, ready to read without a connection.';
+}
+
+const byName = (a, b) => (a === OTHER) - (b === OTHER) || a.localeCompare(b);
+function renderThemes(inTab, searching) {
+  const counts = new Map();
+  for (const a of inTab) if (a.status === 'ready') counts.set(themeOf(a), (counts.get(themeOf(a)) || 0) + 1);
+  if (theme && !counts.has(theme)) theme = '';
+  $('themes').hidden = searching || counts.size < 2;
+  const button = (value, label) => {
+    const el = h('button', { textContent: label, onclick: () => { theme = value; renderList(); } });
+    el.setAttribute('aria-pressed', value === theme);
+    return el;
+  };
+  $('themes').replaceChildren(button('', 'All'),
+    ...[...counts.keys()].sort(byName).map((t) => button(t, `${t} ${counts.get(t)}`)));
+}
+
+function themePicker(a) {
+  const NEW = '\0new';
+  const current = themeOf(a);
+  const names = new Set([...THEMES, OTHER, ...articles.map((x) => x.theme).filter(Boolean)]);
+  const select = h('select', {}, ...[...names].sort(byName).map((t) => h('option', { value: t, textContent: t })),
+    h('option', { value: NEW, textContent: 'New theme…' }));
+  select.value = current;
+  select.setAttribute('aria-label', 'Theme');
+  select.onchange = () => {
+    let choice = select.value;
+    if (choice === NEW) {
+      const typed = (prompt('Name of the new theme') || '').trim().slice(0, 40);
+      choice = [...names].find((t) => t.toLowerCase() === typed.toLowerCase()) || typed;
+    }
+    if (choice) change(a.id, { theme: choice });
+    else select.value = current;
+  };
+  return select;
 }
 
 function row(a) {
@@ -154,6 +194,7 @@ function row(a) {
     ? h('a', { href: `#/read/${a.id}`, textContent: a.title })
     : h('span', { textContent: a.title });
   const actions = h('div', { className: 'actions' },
+    ready ? themePicker(a) : null,
     ready ? h('button', { textContent: a.archived ? 'Move to unread' : 'Archive', onclick: () => change(a.id, { archived: !a.archived }) }) : null,
     a.status === 'failed' ? h('button', { textContent: 'Try again', onclick: () => retry(a.id) }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Open original', href: a.url, target: '_blank', rel: 'noopener noreferrer' }) : null,

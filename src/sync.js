@@ -60,7 +60,7 @@ async function pass(onChange) {
   onChange();
   for (const r of remote.sort((a, b) => b.addedAt - a.addedAt)) {
     if (local.has(r.id)) {
-      await store.update(r.id, (a) => (a.changed || a.deleted ? null : { ...a, archived: r.archived, progress: r.progress }));
+      await store.update(r.id, (a) => (a.changed || a.deleted ? null : { ...a, archived: r.archived, progress: r.progress, theme: r.theme }));
       continue;
     }
     try {
@@ -102,7 +102,7 @@ async function upload(article) {
 }
 async function pushState(article) {
   try {
-    await request('PATCH', `articles/${article.id}`, { archived: article.archived, progress: article.progress });
+    await request('PATCH', `articles/${article.id}`, { archived: article.archived, progress: article.progress, theme: article.theme || '' });
   } catch (err) {
     if (err.status !== 404) throw err;
   }

@@ -76,6 +76,13 @@ input {
 #filters button[aria-pressed=true] { color: var(--ink); font-weight: 600; border-color: var(--accent); }
 #search { margin-left: auto; width: 200px; min-height: 38px; }
 
+#themes { display: flex; gap: 8px; padding: 8px 0 16px; overflow-x: auto; scrollbar-width: none; }
+#themes button {
+  flex: none; min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--surface); font-size: 14px; font-variant-numeric: tabular-nums;
+}
+#themes button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
 #list { list-style: none; margin: 0; padding: 0; }
 #list li { display: flex; gap: 20px; padding: 20px 0; border-top: 1px solid var(--line); }
 #list .body { flex: 1; min-width: 0; }
@@ -93,6 +100,10 @@ input {
 .actions { display: flex; flex-wrap: wrap; gap: 0 18px; font-size: 14px; }
 .actions > * { padding: 8px 0; margin-bottom: -8px; color: var(--accent); text-decoration: none; }
 .actions > :hover { text-decoration: underline; }
+/* 16px stops iPhones zooming in when it is tapped */
+.actions select { font: inherit; font-size: max(14px, 1em); max-width: 180px; border: 0; background: none; cursor: pointer; }
+.actions select option { color: var(--ink); background: var(--surface); }
+@media (pointer: coarse) { .actions select { font-size: 16px; } }
 #empty { padding: 48px 0; border-top: 1px solid var(--line); color: var(--muted); max-width: 46ch; }
 
 /* reader */

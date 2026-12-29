@@ -22,6 +22,8 @@ const pages = {
     ${`<p>${para.repeat(8)}</p>`.repeat(8)}<p id="note">Footnote about zebras. ${para.repeat(3)}</p></article>`],
   '/latin': ['text/html; charset=iso-8859-1', Buffer.from(`<title>Caf\u00e9</title><article>${`<p>Un caf\u00e9 tr\u00e8s fort. ${para.repeat(3)}</p>`.repeat(4)}</article>`, 'latin1')],
   '/slow': ['text/html', `<title>Slow Pictures</title><article>${`<p>${para.repeat(4)}</p>`.repeat(4)}<img src="/hangs.png" alt="Never arrives"><div class="image-gallery"><div><img src="/pic.png"><img src="/pic.png?2"></div></div><figure><button><img src="/pic.png?3"></button></figure><p>${para.repeat(4)}</p></article>`],
+  '/art': ['text/html', `<title>A painter and her gallery</title><article>${'<p>The artist showed new paintings at the museum. Each canvas took a year, and the exhibition drew photographers and curators.</p>'.repeat(6)}</article>`],
+  '/habits': ['text/html', `<title>Small habits beat willpower</title><article>${'<p>Pick one task, set a routine, and protect your focus. A calendar with fewer goals helps against distraction and procrastination.</p>'.repeat(6)}</article>`],
   '/empty': ['text/html', '<title>App</title><div id="root"></div>'],
   '/doc.pdf': ['application/pdf', Buffer.concat([Buffer.from('%PDF-1.4 fake'), randomBytes(8_000_000)])],
   '/pic.png': ['image/png', png],
@@ -195,6 +197,24 @@ try {
   await c.page.getByText('Picture not saved: Never arrives (The site took too long to answer)').waitFor();
   assert.equal(await c.page.locator('#article-body img').count(), 3);
   await c.page.click('#back');
+
+  await save(c.page, `${SITE}/art`);
+  await save(c.page, `${SITE}/habits`);
+  await c.page.getByRole('button', { name: 'Art 1' }).click();
+  assert.equal(await c.page.locator('#list li').count(), 1);
+  await c.page.getByRole('button', { name: 'Productivity 1' }).click();
+  await c.page.getByRole('link', { name: 'Small habits' }).waitFor();
+  c.page.once('dialog', (dialog) => dialog.accept('Work'));
+  await c.page.locator('#list select').selectOption({ label: 'New theme…' });
+  await c.page.getByRole('button', { name: 'Work 1' }).waitFor();
+  await c.page.getByText('· up to date').waitFor();
+  await b.page.goto(APP);
+  await b.page.getByRole('button', { name: 'Work 1' }).waitFor();
+  assert.equal(await b.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/themes-phone.png` });
+  if (SHOTS) await c.page.click('#themes button');
+  if (SHOTS) await c.page.screenshot({ path: `${SHOTS}/themes.png` });
+  step('sorts by theme; a theme you choose reaches the other device');
   step('a picture that never loads is explained and doesn’t hold up the article; galleries are kept');
   step('a server that lost its data is refilled from a device');
   await stop();
