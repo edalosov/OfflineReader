@@ -3,6 +3,7 @@
 Paste a link and the article's text and pictures are saved, so you can read it later with no connection.
 
 - Works in any browser and can be installed as an app on a phone or computer
+- Shows who wrote each article next to its title
 - Sorts articles by theme (art, productivity, technology…) from their text. You can change any of them or add your own
 - Keeps your place, searches the full text, and archives what you've read
 - Syncs between devices; anything you do offline is sent when you reconnect

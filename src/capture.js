@@ -3,6 +3,7 @@
 import { Readability } from '@mozilla/readability';
 import DOMPurify from 'dompurify';
 import { ApiError, fetchRemote } from './api.js';
+import { findAuthor } from './author.js';
 
 const MAX_IMAGE_WIDTH = 1600;
 const MAX_IMAGES = 150;
@@ -155,6 +156,7 @@ function extract(doc, pageUrl) {
     box.replaceWith(plain);
   }
 
+  const byline = findAuthor(doc); // before Readability takes the page apart
   const title = doc.title.trim();
   const fallback = doc.body.cloneNode(true);
   const parsed = new Readability(doc, { keepClasses: false }).parse();
@@ -162,7 +164,7 @@ function extract(doc, pageUrl) {
     return {
       html: parsed.content,
       title: parsed.title?.trim() || title,
-      byline: parsed.byline?.trim(),
+      byline: byline || parsed.byline?.trim(),
       site: parsed.siteName?.trim(),
       excerpt: parsed.excerpt?.trim(),
     };
@@ -170,7 +172,7 @@ function extract(doc, pageUrl) {
   // Not article-shaped: keep the whole page's text minus the furniture around it.
   fallback.querySelectorAll('nav, footer, script, style, noscript, template, [hidden], [aria-hidden=true]')
     .forEach((el) => el.remove());
-  return { html: fallback.innerHTML, title };
+  return { html: fallback.innerHTML, title, byline };
 }
 
 function bestSource(img) {

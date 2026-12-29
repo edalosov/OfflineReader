@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { titleParts } from './author.js';
 import { unpack } from './capture.js';
 import * as store from './store.js';
 import { sync } from './sync.js';
@@ -9,6 +10,12 @@ function h(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
   el.append(...children.filter((c) => c != null));
   return el;
+}
+
+// "Title by Author", with the author in regular weight
+function titleWithAuthor(article) {
+  const { title, author } = titleParts(article);
+  return author ? [title, h('span', { className: 'author', textContent: ` by ${author}` })] : [title];
 }
 
 let tab = 'unread';
@@ -151,7 +158,7 @@ function renderThemes(inTab, searching) {
   const counts = new Map();
   for (const a of inTab) if (a.status === 'ready') counts.set(themeOf(a), (counts.get(themeOf(a)) || 0) + 1);
   if (theme && !counts.has(theme)) theme = '';
-  $('themes').hidden = searching || counts.size < 2;
+  $('themes').hidden = searching || counts.size === 0;
   const button = (value, label) => {
     const el = h('button', { textContent: label, onclick: () => { theme = value; renderList(); } });
     el.setAttribute('aria-pressed', value === theme);
@@ -191,7 +198,7 @@ function row(a) {
     : problem ? `Not saved yet: ${problem}`
     : offline ? 'Will be saved when you’re back online' : 'Saving…';
   const title = ready
-    ? h('a', { href: `#/read/${a.id}`, textContent: a.title })
+    ? h('a', { href: `#/read/${a.id}` }, ...titleWithAuthor(a))
     : h('span', { textContent: a.title });
   const actions = h('div', { className: 'actions' },
     ready ? themePicker(a) : null,
@@ -231,8 +238,8 @@ async function openArticle(id) {
   document.title = article.title;
   $('original').href = article.url;
   $('archive').textContent = article.archived ? 'Move to unread' : 'Archive';
-  $('article-title').textContent = article.title;
-  $('article-meta').textContent = [article.byline, article.site].filter(Boolean).join(' · ');
+  $('article-title').replaceChildren(...titleWithAuthor(article));
+  $('article-meta').textContent = article.site || '';
   const body = $('article-body');
   if (article.kind === 'pdf') {
     body.replaceChildren(h('p', {}, h('a', { className: 'primary', href: urls[0], target: '_blank', textContent: 'Open PDF' })));
@@ -382,8 +389,29 @@ setInterval(() => { if ((offline || problem) && !document.hidden) runSync(); }, 
 
 // ---------- start ----------
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+if ('serviceWorker' in navigator) keepUpdated();
 else $('insecure').hidden = false;
+
+// The app opens from its saved copy, so a new version arrives in the background.
+// Switch to it by itself, but never while someone is reading or typing.
+async function keepUpdated() {
+  let waiting = false;
+  const hadVersion = Boolean(navigator.serviceWorker.controller);
+  const switchOver = () => {
+    const busy = open || $('link').value || $('search').value || document.activeElement?.matches('select');
+    if (waiting && (document.hidden || !busy)) location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    waiting = hadVersion || waiting;
+    switchOver();
+  });
+  addEventListener('hashchange', () => setTimeout(switchOver, 300));
+  const registration = await navigator.serviceWorker.register('/sw.js');
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) switchOver();
+    else registration.update().catch(() => {}); // offline: try again next time
+  });
+}
 history.scrollRestoration = 'manual';
 setSize(Number(localStorage.size ?? 2));
 setTab('unread');
