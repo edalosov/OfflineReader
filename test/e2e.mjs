@@ -332,11 +332,11 @@ try {
   await c.page.locator('#list li', { hasText: 'A note without' }).getByText('Delete').click();
   // Read and unread, offline, before editing.
   const built = (page) => page.locator('#list li', { hasText: /Built by scripts|My own title/ });
-  assert.equal(await c.page.locator('#list li.ready').count(), await c.page.locator('#list .dot').count());
+  const UNREAD = '#list li:not(.read) .toggle';
+  assert.equal(await c.page.locator('#list li.ready').count(), await c.page.locator(UNREAD).count());
   await c.context.setOffline(true);
-  await built(c.page).getByText('Mark as read').click();
-  await built(c.page).getByText('Mark as unread').waitFor();
-  assert.equal(await built(c.page).locator('.dot').count(), 0);
+  await built(c.page).getByText('Unread', { exact: true }).click();
+  await built(c.page).getByText('✓ Read').waitFor();
   // Edit offline, then sync.
   await c.page.locator('#list li', { hasText: 'Built by scripts' }).getByText('Edit', { exact: true }).click();
   await c.page.getByText('Edit article').waitFor();
@@ -357,7 +357,7 @@ try {
   await b.page.goto('about:blank');
   await b.page.goto(APP);
   await b.page.getByText('My summary').waitFor();
-  assert.equal(await built(b.page).locator('.dot').count(), 0);
+  await built(b.page).getByText('✓ Read').waitFor();
   if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/read-phone.png` });
   await b.page.getByRole('link', { name: 'My own title - by hand by Editor' }).click();
   await b.page.locator('#article-body').getByText('Added sentence.').waitFor();
@@ -366,10 +366,11 @@ try {
   await b.page.click('#mark-read');
   await b.page.locator('#mark-read', { hasText: 'Mark as read' }).waitFor();
   await b.page.click('#back');
-  await built(b.page).locator('.dot').waitFor();
+  await built(b.page).getByText('Unread', { exact: true }).waitFor();
   await b.page.getByText('· up to date').waitFor();
   await c.page.reload();
-  await built(c.page).locator('.dot').waitFor();
+  await built(c.page).getByText('Unread', { exact: true }).waitFor();
+  if (SHOTS) { await c.page.locator('#list .toggle').nth(1).click(); await c.page.screenshot({ path: `${SHOTS}/read.png` }); await c.page.locator('#list .toggle').nth(1).click(); }
   step('every article starts unread; marking it read or unread syncs both ways');
   step('title, author, summary and text can be edited offline, and reach the other device');
   // Pasting over a saved article replaces it, on the other device too.

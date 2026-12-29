@@ -245,21 +245,26 @@ function row(a) {
     : h('span', { textContent: a.title });
   const actions = h('div', { className: 'actions' },
     ready ? themePicker(a) : null,
-    ready ? h('button', { textContent: readLabel(a), onclick: () => change(a.id, { read: !a.read }) }) : null,
     ready ? h('button', { textContent: a.archived ? 'Unarchive' : 'Archive', onclick: () => change(a.id, { archived: !a.archived }) }) : null,
     ready ? h('a', { textContent: 'Edit', href: `#/edit/${a.id}` }) : null,
     a.status === 'failed' ? h('button', { textContent: 'Try again', onclick: () => retry(a.id) }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Paste the text', href: `#/paste/${a.id}` }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Open original', href: a.url, target: '_blank', rel: 'noopener noreferrer' }) : null,
     h('button', { textContent: 'Delete', onclick: () => remove(a.id) }));
-  const unread = ready && !a.read;
   return h('li', { className: `${a.status}${ready && a.read ? ' read' : ''}` },
     h('div', { className: 'body' },
-      h('h2', {}, unread ? h('span', { className: 'dot', title: 'Unread', role: 'img', ariaLabel: 'Unread' }) : null, title),
+      h('h2', {}, title),
       ready && a.excerpt ? h('p', { className: 'excerpt', textContent: a.excerpt }) : null,
       h('p', { className: 'details', textContent: details }),
       actions),
-    a.thumb ? h('img', { src: a.thumb, alt: '', width: 72, height: 72 }) : null);
+    h('div', { className: 'side' },
+      a.thumb ? h('img', { src: a.thumb, alt: '', width: 72, height: 72 }) : null,
+      // Shows the current state; clicking switches it.
+      ready ? h('button', {
+        className: 'toggle', textContent: a.read ? '✓ Read' : 'Unread', title: readLabel(a),
+        ariaLabel: `${a.read ? 'Read' : 'Unread'}. ${readLabel(a)}`,
+        onclick: () => change(a.id, { read: !a.read }),
+      }) : null));
 }
 
 function renderStatus() {
