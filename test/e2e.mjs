@@ -202,7 +202,7 @@ try {
   await save(c.page, `${SITE}/habits`);
   await c.page.getByRole('button', { name: 'Art 1' }).click();
   assert.equal(await c.page.locator('#list li').count(), 1);
-  assert.match(await c.page.locator('#list h2').innerText(), /^A painter and her gallery.* by Ana Ruiz and Bo Lee$/);
+  assert.match(await c.page.locator('#list h2').innerText(), /^A painter and her gallery by Ana Ruiz and Bo Lee$/);
   assert.equal(await c.page.locator('#list .author').evaluate((el) => getComputedStyle(el).fontWeight), '400');
   await c.page.getByRole('button', { name: 'Productivity 1' }).click();
   await c.page.getByRole('link', { name: 'Small habits' }).waitFor();

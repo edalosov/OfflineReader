@@ -52,7 +52,8 @@ export function findAuthor(doc) {
 export function titleParts({ title, byline }) {
   const author = cleanAuthor(byline);
   if (!author) return { title, author };
-  const at = title.toLowerCase().lastIndexOf(`by ${author.toLowerCase()}`);
+  const first = author.split(/, | and /)[0]; // titles often name only the first of several
+  const at = title.toLowerCase().lastIndexOf(`by ${first.toLowerCase()}`);
   const before = at > 0 && /[\s|,(–—-]$/.test(title.slice(0, at)) ? title.slice(0, at).replace(/[\s|,(–—-]+$/, '') : '';
   return { title: before || title, author };
 }
