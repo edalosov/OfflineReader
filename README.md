@@ -7,6 +7,7 @@ Paste a link and the article's text and pictures are saved, so you can read it l
 - Shows who wrote each article next to its title
 - Saves YouTube videos as something to read: thumbnail, description, chapters and transcript
 - Sorts articles by theme (art, productivity, technology…) from their text. You can change any of them or add your own
+- Shows which articles are unread; you mark them read or unread yourself
 - Keeps your place, searches the full text, and archives what you've read
 - Syncs between devices; anything you do offline is sent when you reconnect
 - Runs on Vercel, or entirely on your own computer

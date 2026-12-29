@@ -63,7 +63,7 @@ async function pass(onChange) {
   for (const r of remote.sort((a, b) => b.addedAt - a.addedAt)) {
     const mine = local.get(r.id);
     if (mine && !(mine.uploaded && (r.version || 0) > (mine.version || 0))) {
-      await store.update(r.id, (a) => (a.changed || a.deleted ? null : { ...a, archived: r.archived, progress: r.progress, theme: r.theme }));
+      await store.update(r.id, (a) => (a.changed || a.deleted ? null : { ...a, archived: r.archived, progress: r.progress, read: r.read, theme: r.theme }));
       continue;
     }
     try {
@@ -71,7 +71,7 @@ async function pass(onChange) {
       const fresh = { ...r, status: 'ready', uploaded: true, ...summary(bundle) };
       const now = await store.get(r.id);
       if (now?.deleted) continue;
-      if (now?.changed) Object.assign(fresh, { changed: now.changed, archived: now.archived, progress: now.progress, theme: now.theme });
+      if (now?.changed) Object.assign(fresh, { changed: now.changed, archived: now.archived, progress: now.progress, read: now.read, theme: now.theme });
       await store.put(fresh, bundle);
     } catch (err) {
       if (err.status !== 404) throw err; // 404: deleted on another device just now
@@ -112,7 +112,7 @@ async function upload(article) {
 }
 async function pushState(article) {
   try {
-    await request('PATCH', `articles/${article.id}`, { archived: article.archived, progress: article.progress, theme: article.theme || '' });
+    await request('PATCH', `articles/${article.id}`, { archived: article.archived, progress: article.progress, read: Boolean(article.read), theme: article.theme || '' });
   } catch (err) {
     if (err.status !== 404) throw err;
   }

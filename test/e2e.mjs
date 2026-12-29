@@ -192,7 +192,7 @@ try {
   assert.equal(await b.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   step('offline changes reach a second device after a server restart');
   if (SHOTS) {
-    await b.page.click('[data-tab=unread]');
+    await b.page.click('[data-tab=saved]');
     await b.page.screenshot({ path: `${SHOTS}/phone.png` });
     await b.page.getByRole('link', { name: 'The Keeper’s Notebook' }).click();
     await b.page.waitForTimeout(300);
@@ -330,8 +330,14 @@ try {
   assert.equal(await c.page.locator('#original').isVisible(), false);
   await c.page.click('#back');
   await c.page.locator('#list li', { hasText: 'A note without' }).getByText('Delete').click();
-  // Edit offline, then sync.
+  // Read and unread, offline, before editing.
+  const built = (page) => page.locator('#list li', { hasText: /Built by scripts|My own title/ });
+  assert.equal(await c.page.locator('#list li.ready').count(), await c.page.locator('#list .dot').count());
   await c.context.setOffline(true);
+  await built(c.page).getByText('Mark as read').click();
+  await built(c.page).getByText('Mark as unread').waitFor();
+  assert.equal(await built(c.page).locator('.dot').count(), 0);
+  // Edit offline, then sync.
   await c.page.locator('#list li', { hasText: 'Built by scripts' }).getByText('Edit', { exact: true }).click();
   await c.page.getByText('Edit article').waitFor();
   await c.page.waitForFunction(() => document.querySelector('#paste-body img').naturalWidth > 100);
@@ -351,11 +357,20 @@ try {
   await b.page.goto('about:blank');
   await b.page.goto(APP);
   await b.page.getByText('My summary').waitFor();
+  assert.equal(await built(b.page).locator('.dot').count(), 0);
+  if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/read-phone.png` });
   await b.page.getByRole('link', { name: 'My own title - by hand by Editor' }).click();
   await b.page.locator('#article-body').getByText('Added sentence.').waitFor();
   await b.page.waitForFunction(() => document.querySelector('#article-body img').naturalWidth > 100);
   assert.equal(await b.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/edit-phone.png` });
+  await b.page.click('#mark-read');
+  await b.page.locator('#mark-read', { hasText: 'Mark as read' }).waitFor();
+  await b.page.click('#back');
+  await built(b.page).locator('.dot').waitFor();
+  await b.page.getByText('· up to date').waitFor();
+  await c.page.reload();
+  await built(c.page).locator('.dot').waitFor();
+  step('every article starts unread; marking it read or unread syncs both ways');
   step('title, author, summary and text can be edited offline, and reach the other device');
   // Pasting over a saved article replaces it, on the other device too.
   await c.page.click('#paste-link a');

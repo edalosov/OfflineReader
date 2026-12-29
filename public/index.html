@@ -34,7 +34,7 @@
   </form>
   <p id="paste-link"><a href="#/paste">Paste an article’s text instead</a></p>
   <div id="filters">
-    <button data-tab="unread">Unread</button>
+    <button data-tab="saved">Saved</button>
     <button data-tab="archive">Archive</button>
     <input id="search" type="search" placeholder="Search" aria-label="Search saved articles">
   </div>
@@ -84,6 +84,7 @@
     <h1 id="article-title"></h1>
     <p id="article-meta"></p>
     <div id="article-body"></div>
+    <p id="article-end"><button id="mark-read">Mark as read</button></p>
     <form id="transcript" hidden>
       <h2>Add the transcript</h2>
       <p>YouTube only shows it in your own browser. <a id="transcript-link" target="_blank" rel="noopener noreferrer">Open the video</a>, choose <b>…more</b> under it, then <b>Show transcript</b>. Copy the text and paste it here.</p>

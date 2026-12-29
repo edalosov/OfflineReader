@@ -21,7 +21,7 @@ function titleWithAuthor(article) {
   return author ? [title, h('span', { className: 'author', textContent: ` by ${author}` })] : [title];
 }
 
-let tab = 'unread';
+let tab = 'saved';
 let theme = ''; // '' shows every theme
 let articles = [];
 let signedOut = false;
@@ -88,11 +88,11 @@ async function add(text, sent) {
   const existing = articles.find((a) => a.url && plain(a.url) === plain(url));
   if (existing) {
     // Pasting replaces what was saved before, such as a cut-off article.
-    if (sent?.pasted) return setTab(existing.archived ? 'archive' : 'unread'), retry(existing.id, sent);
+    if (sent?.pasted) return setTab(existing.archived ? 'archive' : 'saved'), retry(existing.id, sent);
     if (sent?.transcript && existing.needsTranscript) return addTranscript(existing.id, sent.transcript);
     if (existing.status === 'failed' || (sent && existing.status === 'queued')) return retry(existing.id, sent);
     say('Already saved.');
-    setTab(existing.archived ? 'archive' : 'unread');
+    setTab(existing.archived ? 'archive' : 'saved');
     return true;
   }
   return queue(url, sent, url.replace(/^https?:\/\/(www\.)?/, ''));
@@ -102,7 +102,7 @@ async function queue(url, sent, title) {
     id: newId(), url, title, status: 'queued', sent,
     addedAt: Date.now(), archived: false, progress: 0,
   });
-  setTab('unread');
+  setTab('saved');
   await refresh();
   navigator.storage?.persist?.(); // ask the browser not to clear the library when space is low
   runSync();
@@ -191,7 +191,7 @@ function renderList() {
   $('empty').hidden = shown.length > 0;
   $('empty').textContent = terms.length ? 'Nothing matches that search.'
     : tab === 'archive' ? 'Articles you archive after reading are kept here.'
-    : articles.length ? 'All read. Paste a link above to save something new.'
+    : articles.length ? 'Everything is archived. Paste a link above to save something new.'
     : 'Paste a link above. The text and pictures are saved here, ready to read without a connection.';
 }
 
@@ -230,6 +230,7 @@ function themePicker(a) {
   return select;
 }
 
+const readLabel = (a) => (a.read ? 'Mark as unread' : 'Mark as read');
 function row(a) {
   const ready = a.status === 'ready';
   const minutes = Math.max(1, Math.round((a.words || 0) / 230));
@@ -244,15 +245,17 @@ function row(a) {
     : h('span', { textContent: a.title });
   const actions = h('div', { className: 'actions' },
     ready ? themePicker(a) : null,
-    ready ? h('button', { textContent: a.archived ? 'Move to unread' : 'Archive', onclick: () => change(a.id, { archived: !a.archived }) }) : null,
+    ready ? h('button', { textContent: readLabel(a), onclick: () => change(a.id, { read: !a.read }) }) : null,
+    ready ? h('button', { textContent: a.archived ? 'Unarchive' : 'Archive', onclick: () => change(a.id, { archived: !a.archived }) }) : null,
     ready ? h('a', { textContent: 'Edit', href: `#/edit/${a.id}` }) : null,
     a.status === 'failed' ? h('button', { textContent: 'Try again', onclick: () => retry(a.id) }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Paste the text', href: `#/paste/${a.id}` }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Open original', href: a.url, target: '_blank', rel: 'noopener noreferrer' }) : null,
     h('button', { textContent: 'Delete', onclick: () => remove(a.id) }));
-  return h('li', { className: a.status },
+  const unread = ready && !a.read;
+  return h('li', { className: `${a.status}${ready && a.read ? ' read' : ''}` },
     h('div', { className: 'body' },
-      h('h2', {}, title),
+      h('h2', {}, unread ? h('span', { className: 'dot', title: 'Unread', role: 'img', ariaLabel: 'Unread' }) : null, title),
       ready && a.excerpt ? h('p', { className: 'excerpt', textContent: a.excerpt }) : null,
       h('p', { className: 'details', textContent: details }),
       actions),
@@ -280,10 +283,11 @@ async function openArticle(id) {
   const urls = blobs.map((b) => URL.createObjectURL(b));
   open = { id, urls };
   document.title = article.title;
+  $('mark-read').textContent = readLabel(article);
   $('edit').href = `#/edit/${id}`;
   $('original').hidden = !article.url;
   $('original').href = article.url;
-  $('archive').textContent = article.archived ? 'Move to unread' : 'Archive';
+  $('archive').textContent = article.archived ? 'Unarchive' : 'Archive';
   $('article-title').replaceChildren(...titleWithAuthor(article));
   $('article-meta').textContent = article.site || '';
   const body = $('article-body');
@@ -449,6 +453,11 @@ $('archive').onclick = async () => {
   goToLibrary();
   await change(article.id, { archived: !article.archived });
 };
+$('mark-read').onclick = async () => {
+  const { id, read } = await store.get(open.id);
+  await change(id, { read: !read });
+  $('mark-read').textContent = readLabel({ read: !read });
+};
 $('back').onclick = (e) => {
   e.preventDefault();
   goToLibrary();
@@ -507,7 +516,7 @@ async function keepUpdated() {
 }
 history.scrollRestoration = 'manual';
 setSize(Number(localStorage.size ?? 2));
-setTab('unread');
+setTab('saved');
 
 // Links arrive here from the phone's Share menu or the bookmark button.
 const params = new URLSearchParams(location.search);
