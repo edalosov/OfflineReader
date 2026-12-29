@@ -6,7 +6,7 @@
 //   uploaded the server has its content
 //   changed  timestamp of an archive/progress change not yet pushed
 //   deleted  waiting to be deleted on the server
-//   transcript   text handed over with a video link, until it is saved
+//   sent         what the bookmark handed over with the link, until it is saved
 //   text, thumb, needsTranscript  taken from the bundle
 // "version" goes up when the content changes, so other devices know to fetch it again.
 import { downloadContent, request, uploadContent } from './api.js';
@@ -82,8 +82,8 @@ async function pass(onChange) {
   const queued = (await store.all()).filter((a) => a.status === 'queued' && !a.deleted);
   for (const article of queued.sort((a, b) => a.addedAt - b.addedAt)) {
     try {
-      const { meta, bundle } = await capture(article.url, article.transcript);
-      const saved = { ...article, ...meta, size: bundle.byteLength, status: 'ready', error: undefined, transcript: undefined, ...summary(bundle) };
+      const { meta, bundle } = await capture(article.url, article.sent);
+      const saved = { ...article, ...meta, size: bundle.byteLength, status: 'ready', error: undefined, sent: undefined, ...summary(bundle) };
       const current = await store.get(article.id);
       if (!current || current.deleted) continue; // removed while it was downloading
       await store.put(saved, bundle);

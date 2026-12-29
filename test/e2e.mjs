@@ -24,6 +24,8 @@ const pages = {
   '/slow': ['text/html', `<title>Slow Pictures</title><article>${`<p>${para.repeat(4)}</p>`.repeat(4)}<img src="/hangs.png" alt="Never arrives"><div class="image-gallery"><div><img src="/pic.png"><img src="/pic.png?2"></div></div><figure><button><img src="/pic.png?3"></button></figure><p>${para.repeat(4)}</p></article>`],
   '/art': ['text/html', `<title>A painter and her gallery - by Ana Ruiz - Art Weekly</title><script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","author":[{"@id":"#a"},{"@type":"Person","name":"Bo Lee"}]},{"@id":"#a","@type":"Person","name":"ANA RUIZ"}]}</script><article>${'<p>The artist showed new paintings at the museum. Each canvas took a year, and the exhibition drew photographers and curators.</p>'.repeat(6)}</article>`],
   '/habits': ['text/html', `<title>Small habits beat willpower</title><meta name="author" content="By Sam Okafor | Staff"><article>${'<p>Pick one task, set a routine, and protect your focus. A calendar with fewer goals helps against distraction and procrastination.</p>'.repeat(6)}</article>`],
+  '/app': ['text/html; charset=utf-8', `<title>Built by scripts</title><div id="root"></div><script>
+    document.getElementById('root').innerHTML = '<article><h1>Built by scripts</h1>' + ${JSON.stringify(`<p>Only a browser sees ünïcode zinnias. ${para.repeat(4)}</p>`.repeat(5))} + '<img src="/pic.png"></article>';</script>`],
   '/empty': ['text/html', '<title>App</title><div id="root"></div>'],
   '/doc.pdf': ['application/pdf', Buffer.concat([Buffer.from('%PDF-1.4 fake'), randomBytes(8_000_000)])],
   '/pic.png': ['image/png', png],
@@ -107,7 +109,7 @@ try {
   await save(a.page, `${SITE}/latin`);
   await save(a.page, `${SITE}/doc.pdf`);
   await save(a.page, `${SITE}/empty`);
-  await a.page.getByText('No readable text').waitFor();
+  await a.page.getByText('didn’t send the article').waitFor();
   for (const title of ['The Keeper’s Notebook', 'Café', 'doc']) await a.page.getByRole('link', { name: title, exact: true }).waitFor();
   await save(a.page, `${SITE}/latin#x`);
   await a.page.getByText('Already saved').waitFor();
@@ -266,12 +268,22 @@ try {
   await c.page.waitForURL(`${APP}/`);
   await c.page.locator('#list li', { hasText: 'Video, 1 min' }).nth(1).waitFor();
   await c.page.locator('#list h2 a').first().click();
-  await c.page.getByText('Bookmarked number 39').waitFor();
+  await c.page.locator('#article-body').getByText('Bookmarked number 39').waitFor();
   await c.page.click('#back');
+  await save(c.page, `${SITE}/app`);
+  await c.page.locator('.failed').getByText('Save to Reader bookmark').waitFor();
+  await c.page.goto(`${SITE}/app`);
+  await c.page.evaluate((code) => { (0, eval)(code); }, bookmark);
+  await c.page.waitForURL(`${APP}/`);
+  await c.page.getByRole('link', { name: 'Built by scripts' }).click();
+  await c.page.locator('#article-body').getByText('ünïcode zinnias').first().waitFor();
+  assert.equal(await c.page.locator('#article-body img').count(), 1);
+  await c.page.click('#back');
+  await c.page.locator('#list li', { hasText: 'Built by scripts' }).getByText('Delete').click();
   for (let n = 0; n < 2; n++) await c.page.locator('#list li', { hasText: 'Lamps' }).first().getByText('Delete').click();
   await c.page.waitForTimeout(6500);
   await c.page.getByText('· up to date').waitFor();
-  step('the bookmark brings a video and its transcript');
+  step('the bookmark brings a video with its transcript, and rescues a page that failed from its link');
   step('shows the author; sorts by theme; a theme you choose reaches the other device');
   step('a picture that never loads is explained and doesn’t hold up the article; galleries are kept');
   step('a server that lost its data is refilled from a device');

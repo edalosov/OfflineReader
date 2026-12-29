@@ -42,12 +42,15 @@ export function summary(bundle) {
   return { text, thumb, needsTranscript: Boolean(video && !video.transcript?.length) };
 }
 
-export async function capture(link, transcript) {
+// `sent` is what the bookmark handed over: a video's transcript, or the page as the reader saw it.
+export async function capture(link, { transcript, page: seen } = {}) {
   const id = videoId(link);
   if (id) return captureVideo(id, transcript);
   if (isYouTube(link)) throw new ApiError(422, 'Only single YouTube videos can be saved, not channels or playlists.');
 
-  const page = await fetchRemote(link);
+  const page = seen
+    ? { bytes: new TextEncoder().encode(seen).buffer, type: 'text/html; charset=utf-8', url: link }
+    : await fetchRemote(link);
   const site = new URL(page.url).hostname.replace(/^www\./, '');
   const isPdf = page.type.includes('pdf') || startsWith(page.bytes, '%PDF-');
   if (isPdf) {
@@ -61,7 +64,8 @@ export async function capture(link, transcript) {
   const { html, blobs, thumb } = await embedImages(article.html, page.url);
   const text = toText(html);
   if (text.length < MIN_TEXT && !blobs.length) {
-    throw new ApiError(422, 'No readable text on this page. It may need a login, or only load inside a full browser.');
+    throw new ApiError(422, seen ? 'No readable text was found on this page.'
+      : 'This site didn’t send the article to the app. On a computer, open the page and click your Save to Reader bookmark.');
   }
   return {
     bundle: await pack({ html, text, thumb }, blobs),

@@ -1,6 +1,6 @@
 import { request } from './api.js';
 import { titleParts } from './author.js';
-import { bookmarkLink } from './bookmark.js';
+import { bookmarkLink, readSent } from './bookmark.js';
 import { summary, unpack, withTranscript } from './capture.js';
 import * as store from './store.js';
 import { sync } from './sync.js';
@@ -79,21 +79,21 @@ function findUrl(text) {
     return null;
   }
 }
-async function add(text, transcript) {
+async function add(text, sent) {
   const url = findUrl(text);
   if (!url) return say('That doesn’t look like a link.');
   const plain = (u) => u.split('#')[0].replace(/\/$/, '');
   await refresh();
   const existing = articles.find((a) => plain(a.url) === plain(url));
   if (existing) {
-    if (transcript && existing.needsTranscript) return addTranscript(existing.id, transcript);
-    if (existing.status === 'failed') return retry(existing.id);
+    if (sent?.transcript && existing.needsTranscript) return addTranscript(existing.id, sent.transcript);
+    if (existing.status === 'failed' || (sent && existing.status === 'queued')) return retry(existing.id, sent);
     say('Already saved.');
     setTab(existing.archived ? 'archive' : 'unread');
     return true;
   }
   await store.put({
-    id: newId(), url, title: url.replace(/^https?:\/\/(www\.)?/, ''), status: 'queued', transcript,
+    id: newId(), url, title: url.replace(/^https?:\/\/(www\.)?/, ''), status: 'queued', sent,
     addedAt: Date.now(), archived: false, progress: 0,
   });
   setTab('unread');
@@ -121,8 +121,8 @@ async function addTranscript(id, raw) {
   runSync();
   return true;
 }
-async function retry(id) {
-  await store.update(id, (a) => ({ ...a, status: 'queued', error: undefined }));
+async function retry(id, sent) {
+  await store.update(id, (a) => ({ ...a, sent: sent || a.sent, status: 'queued', error: undefined }));
   await refresh();
   runSync();
   return true;
@@ -316,12 +316,13 @@ const saveProgress = (() => {
 
 async function showView() {
   if (location.hash.startsWith('#/add/')) { // sent by the bookmark
-    let sent = {};
-    try {
-      sent = JSON.parse(decodeURIComponent(location.hash.slice(6)));
-    } catch { /* cut off or malformed */ }
+    const received = await readSent(location.hash.slice(6));
     history.replaceState(null, '', '/');
-    if (sent.url) await add(String(sent.url), sent.transcript && String(sent.transcript));
+    const { url, transcript, page } = received || {};
+    if (typeof url === 'string') {
+      const sent = typeof transcript === 'string' ? { transcript } : typeof page === 'string' ? { page } : undefined;
+      await add(url, sent);
+    }
     else say('That page couldn’t be added.');
   }
   const id = /^#\/read\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];

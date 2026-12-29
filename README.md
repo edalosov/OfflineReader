@@ -42,7 +42,9 @@ who has the address can read, add and delete articles, so keep the address to yo
 The app creates its own tables. If a step is missing, it says which one at the top of the page.
 
 Open the address on the phone and choose **Add to Home Screen**. On Android, the app then appears in the
-Share menu. On a computer, use the **Save to Reader** bookmark at the bottom of the library.
+Share menu. On a computer, use the **Save to Reader** bookmark at the bottom of the library. It sends the page as
+your browser shows it, so it also saves pages that fail from a link: ones built by scripts, that need your login, or
+that turn servers away.
 
 ## YouTube
 
@@ -64,8 +66,8 @@ app and paste the text from YouTube's **Show transcript** panel.
 
 ## What it can't save
 
-Pages behind a login or paywall, pages that only appear after scripts run, and video. Some sites also refuse requests
-from hosting services such as Vercel. A failed link stays in the list
+The video itself on YouTube and other sites. From a link alone, it also can't save pages behind a login, pages that only
+appear after scripts run, and sites that refuse hosting services such as Vercel: use the bookmark for those. A failed link stays in the list
 with the reason. PDFs are saved as files.
 
 ## Tests
