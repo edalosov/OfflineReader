@@ -196,13 +196,25 @@ try {
   await stop();
 
   if (!DB) {
-    stop = await start(PORT, { ...env, VERCEL: '1' });
+    stop = await start(PORT, { ...env, APP_PASSWORD: '', VERCEL: '1' });
     const page = await (await browser.newContext()).newPage();
     await page.goto(APP);
     await save(page, `${SITE}/story`);
     await page.getByText('Not saved yet: Setup isn’t finished').waitFor({ timeout: 8000 });
     await stop();
     step('unfinished setup is explained on the waiting link');
+  }
+
+  if (DB) {
+    stop = await start(PORT, { ...env, APP_PASSWORD: '', VERCEL: '1' });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(APP);
+    await page.getByRole('link', { name: 'Slow Pictures' }).waitFor({ timeout: 8000 });
+    await save(page, `${SITE}/story`);
+    await page.getByText('· up to date').waitFor({ timeout: 8000 });
+    assert.equal(await page.locator('#login').isVisible(), false);
+    await stop();
+    step('works on Vercel without a password');
   }
 
   stop = await start(PORT, { APP_PASSWORD: '', ALLOW_PRIVATE_NETWORK: '' });

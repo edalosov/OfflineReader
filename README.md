@@ -28,15 +28,17 @@ The `Dockerfile` runs the same thing on any host with a permanent disk; set `APP
 
 This gives you an https address that works on your phone and computer.
 
-1. On [vercel.com/new](https://vercel.com/new), import this repository. Leave the build settings as they are.
-2. Under **Environment Variables**, add `APP_PASSWORD` with a long password. Deploy.
-3. In the new project, open **Storage**, create a **Neon** (Postgres) database on the free plan, and connect it to the
+1. On [vercel.com/new](https://vercel.com/new), import this repository. Leave the build settings as they are and deploy.
+2. In the new project, open **Storage**, create a **Neon** (Postgres) database on the free plan, and connect it to the
    project. Keep the variable name `DATABASE_URL`: don't add a custom prefix.
-4. Open **Deployments** and redeploy the latest one, so it picks up the database.
+3. Open **Deployments** and redeploy the latest one, so it picks up the database.
+
+There is no password unless you want one: add an `APP_PASSWORD` environment variable and redeploy. Without it, anyone
+who has the address can read, add and delete articles, so keep the address to yourself.
 
 The app creates its own tables. If a step is missing, it says which one at the top of the page.
 
-Open the address on the phone, sign in, and choose **Add to Home Screen**. On Android, the app then appears in the
+Open the address on the phone and choose **Add to Home Screen**. On Android, the app then appears in the
 Share menu. On a computer, a bookmark with this address saves the page you're on (put in your own address):
 
 ```
@@ -47,7 +49,7 @@ javascript:location='https://YOUR-ADDRESS/?url='+encodeURIComponent(location.hre
 
 | Variable | Meaning |
 | --- | --- |
-| `APP_PASSWORD` | Required for access from other devices. Changing it signs every device out. |
+| `APP_PASSWORD` | Optional on Vercel. Required to reach a copy on your own computer from other devices. Changing it signs every device out. |
 | `DATABASE_URL` | Postgres database to keep the library in. Required on Vercel; without it, files are used. |
 | `DATA_DIR` | Where the library is kept. Default `./data`. Back up this folder. |
 | `PORT`, `HOST` | Default port 3000; all addresses with a password, this computer only without. |
