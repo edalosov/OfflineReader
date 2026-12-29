@@ -122,7 +122,11 @@ input {
 #paste-body { min-height: 220px; max-height: 50vh; overflow: auto; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 #paste-body :is(h1, h2, h3) { font-size: 1.1em; margin: 1em 0 .4em; }
 #paste-body p { margin: 0 0 .8em; }
-#paste-body img { display: none; } /* fetched when saving */
+#paste-body img { max-width: 100%; height: auto; }
+#paste-body img:not([data-asset]) { display: none; } /* new ones are fetched when saving */
+#paste-content, #paste-summary { display: grid; gap: 8px; }
+#paste-pictures { color: var(--muted); font-size: 15px; }
+#paste-excerpt { padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 #paste .primary { justify-self: start; margin-top: 12px; }
 
 /* reader */

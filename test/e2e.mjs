@@ -286,7 +286,7 @@ try {
   assert.equal(await c.page.inputValue('#paste-title'), 'Built by scripts');
   await c.page.fill('#paste-author', 'Pat Copy');
   if (SHOTS) await c.page.screenshot({ path: `${SHOTS}/paste.png`, fullPage: true });
-  await c.page.click('#paste button');
+  await c.page.click('#paste-save');
   await c.page.getByRole('link', { name: 'Built by scripts by Pat Copy' }).click();
   await c.page.locator('#article-body').getByText('ünïcode zinnias').first().waitFor();
   assert.equal(await c.page.locator('#article-body img').count(), 1);
@@ -301,19 +301,46 @@ try {
       data.setData('text/plain', t);
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     }, text);
-    await c.page.click('#paste button');
+    await c.page.click('#paste-save');
   }
   await c.page.getByRole('link', { name: 'A note without a link by Kim Doe' }).click();
   await c.page.locator('#article-body').getByText('First <b>version</b>.').waitFor();
   assert.equal(await c.page.locator('#original').isVisible(), false);
   await c.page.click('#back');
   await c.page.locator('#list li', { hasText: 'A note without' }).getByText('Delete').click();
+  // Edit offline, then sync.
+  await c.context.setOffline(true);
+  await c.page.locator('#list li', { hasText: 'Built by scripts' }).getByText('Edit', { exact: true }).click();
+  await c.page.getByText('Edit article').waitFor();
+  await c.page.waitForFunction(() => document.querySelector('#paste-body img').naturalWidth > 100);
+  if (SHOTS) await c.page.screenshot({ path: `${SHOTS}/edit.png`, fullPage: true });
+  await c.page.fill('#paste-title', 'My own title - by hand');
+  await c.page.fill('#paste-author', 'Editor');
+  await c.page.fill('#paste-excerpt', 'My summary');
+  await c.page.locator('#paste-body').evaluate((el) => { getSelection().collapse(el, 0); el.focus(); });
+  await c.page.keyboard.type('Added sentence. ');
+  await c.page.click('#paste-save');
+  await c.page.locator('#article-body').getByText('Added sentence.').waitFor();
+  assert.equal(await c.page.innerText('#article-title'), 'My own title - by hand by Editor');
+  await c.page.waitForFunction(() => document.querySelector('#article-body img').naturalWidth > 100);
+  await c.context.setOffline(false);
+  await c.page.click('#back');
+  await c.page.getByText('· up to date').waitFor();
+  await b.page.goto('about:blank');
+  await b.page.goto(APP);
+  await b.page.getByText('My summary').waitFor();
+  await b.page.getByRole('link', { name: 'My own title - by hand by Editor' }).click();
+  await b.page.locator('#article-body').getByText('Added sentence.').waitFor();
+  await b.page.waitForFunction(() => document.querySelector('#article-body img').naturalWidth > 100);
+  assert.equal(await b.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/edit-phone.png` });
+  step('title, author, summary and text can be edited offline, and reach the other device');
   // Pasting over a saved article replaces it, on the other device too.
   await c.page.click('#paste-link a');
   await c.page.fill('#paste-url', `${SITE}/app`);
   await c.page.click('#paste-body');
   await c.page.keyboard.type('A shorter replacement');
-  await c.page.click('#paste button');
+  await c.page.click('#paste-save');
   await c.page.getByRole('link', { name: 'A shorter replacement' }).waitFor();
   await c.page.getByText('· up to date').waitFor();
   await b.page.goto('about:blank');

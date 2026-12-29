@@ -1,8 +1,8 @@
 import { request } from './api.js';
 import { titleParts } from './author.js';
 import { bookmarkLink, readSent } from './bookmark.js';
-import { summary, unpack, withTranscript } from './capture.js';
-import { openPaste, pasteHasText, setUpPaste } from './paste.js';
+import { edit, summary, unpack, withTranscript } from './capture.js';
+import { closePaste, openPaste, pasteInUse, setUpPaste } from './paste.js';
 import * as store from './store.js';
 import { sync } from './sync.js';
 import { OTHER, THEMES, themeOf } from './themes.js';
@@ -119,13 +119,31 @@ async function addTranscript(id, raw) {
   const { bundle, meta } = updated;
   const article = await store.get(id);
   await store.put({
-    ...article, ...meta, ...summary(bundle), size: bundle.byteLength,
+    ...article, ...meta, ...summary(bundle), title: article.title, byline: article.byline, size: bundle.byteLength,
     version: (article.version || 0) + 1, uploaded: false,
   }, bundle);
   say('Transcript added.');
   await refresh();
   runSync();
   return true;
+}
+async function saveEdit({ id, url, html, title, author, excerpt }) {
+  let result;
+  try {
+    result = await edit(await store.content(id), { html, title, author, url });
+  } catch (err) {
+    if (err.status === undefined) console.error(err);
+    return say(err.status === 0 ? 'You’re offline, so the new pictures can’t be fetched. Try again later.' : err.message);
+  }
+  const article = await store.get(id);
+  const site = url === article.url ? article.site : url ? new URL(url).hostname.replace(/^www\./, '') : '';
+  await store.put({
+    ...article, url, site, title, byline: author, excerpt, edited: true, words: result.words, ...summary(result.bundle),
+    size: result.bundle.byteLength, version: (article.version || 0) + 1, uploaded: false,
+  }, result.bundle);
+  location.hash = `#/read/${id}`;
+  say('Changes saved.');
+  runSync();
 }
 async function retry(id, sent) {
   await store.update(id, (a) => ({ ...a, sent: sent || a.sent, status: 'queued', error: undefined }));
@@ -227,6 +245,7 @@ function row(a) {
   const actions = h('div', { className: 'actions' },
     ready ? themePicker(a) : null,
     ready ? h('button', { textContent: a.archived ? 'Move to unread' : 'Archive', onclick: () => change(a.id, { archived: !a.archived }) }) : null,
+    ready ? h('a', { textContent: 'Edit', href: `#/edit/${a.id}` }) : null,
     a.status === 'failed' ? h('button', { textContent: 'Try again', onclick: () => retry(a.id) }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Paste the text', href: `#/paste/${a.id}` }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Open original', href: a.url, target: '_blank', rel: 'noopener noreferrer' }) : null,
@@ -261,6 +280,7 @@ async function openArticle(id) {
   const urls = blobs.map((b) => URL.createObjectURL(b));
   open = { id, urls };
   document.title = article.title;
+  $('edit').href = `#/edit/${id}`;
   $('original').hidden = !article.url;
   $('original').href = article.url;
   $('archive').textContent = article.archived ? 'Move to unread' : 'Archive';
@@ -335,9 +355,13 @@ async function showView() {
   }
   const id = /^#\/read\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
   // Signing in is needed to save and sync, never to read what is already here.
-  const paste = /^#\/paste(?:\/([0-9a-f-]{36}))?$/.exec(location.hash);
-  const pasteUrl = paste?.[1] && (await store.get(paste[1]))?.url; // before the form shows
+  const paste = /^#\/(paste|edit)(?:\/([0-9a-f-]{36}))?$/.exec(location.hash);
+  // Loaded before the form shows.
+  const target = paste?.[2] && await store.get(paste[2]);
+  const bundle = target?.status === 'ready' && paste[1] === 'edit' && await store.content(target.id);
+  if (paste?.[1] === 'edit' && (!bundle || target.deleted)) return void (location.hash = '');
   const login = signedOut && !id;
+  if (!paste) closePaste();
   $('login').hidden = !login;
   $('library').hidden = login || Boolean(id) || Boolean(paste);
   $('paste').hidden = login || !paste;
@@ -345,7 +369,9 @@ async function showView() {
   if (id) await openArticle(id);
   else if (paste) {
     closeArticle();
-    openPaste(pasteUrl);
+    openPaste(target?.url, bundle && {
+      ...target, ...titleParts(target), html: unpack(bundle).html, blobs: unpack(bundle).blobs,
+    });
     scrollTo(0, 0);
   }
   else {
@@ -399,10 +425,14 @@ $('transcript').onsubmit = async (e) => {
   $('transcript-text').value = '';
   openArticle(open.id);
 };
-setUpPaste(async ({ url, pasted }) => {
-  if (url.trim() && !findUrl(url)) return say('That doesn’t look like a link. You can also leave it empty.');
-  if (url.trim()) await add(url, { pasted });
-  else await queue('', { pasted }, pasted.title);
+setUpPaste(async ({ id, ...fields }) => {
+  const { html, title, author } = fields;
+  const url = fields.url && findUrl(fields.url);
+  if (fields.url && !url) return say('That doesn’t look like a link. You can also leave it empty.');
+  if (id) return saveEdit({ ...fields, id, url: url || '' });
+  const pasted = { html, title, author };
+  if (url) await add(url, { pasted });
+  else await queue('', { pasted }, title);
   location.hash = '';
 }, say);
 $('bookmark').href = bookmarkLink();
@@ -461,7 +491,7 @@ async function keepUpdated() {
   let waiting = false;
   const hadVersion = Boolean(navigator.serviceWorker.controller);
   const switchOver = () => {
-    const busy = open || pasteHasText() || syncing || $('link').value || $('search').value || document.activeElement?.matches('select');
+    const busy = open || pasteInUse() || syncing || $('link').value || $('search').value || document.activeElement?.matches('select');
     if (waiting && (document.hidden || !busy)) location.reload();
   };
   navigator.serviceWorker.addEventListener('controllerchange', () => {

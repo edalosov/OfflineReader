@@ -3,6 +3,7 @@
 Paste a link and the article's text and pictures are saved, so you can read it later with no connection.
 
 - Works in any browser and can be installed as an app on a phone or computer
+- Lets you edit anything after saving: title, author, link, summary and the text itself
 - Shows who wrote each article next to its title
 - Saves YouTube videos as something to read: thumbnail, description, chapters and transcript
 - Sorts articles by theme (art, productivity, technology…) from their text. You can change any of them or add your own

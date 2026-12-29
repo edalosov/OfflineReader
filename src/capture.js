@@ -4,7 +4,7 @@ import { Readability } from '@mozilla/readability';
 import DOMPurify from 'dompurify';
 import { ApiError, fetchRemote } from './api.js';
 import { findAuthor } from './author.js';
-import { isYouTube, parseTranscript, readWatchPage, videoHtml, videoId, watchUrl } from './youtube.js';
+import { isYouTube, parseTranscript, readWatchPage, transcriptHtml, videoHtml, videoId, watchUrl } from './youtube.js';
 
 const MAX_IMAGE_WIDTH = 1600;
 const MAX_IMAGES = 150;
@@ -95,12 +95,28 @@ async function capturePasted(link, { html: raw, title, author }) {
     meta: {
       kind: 'article',
       title: title || text.slice(0, 80) || 'Pasted article',
+      edited: true,
       byline: author,
       site: link ? new URL(link).hostname.replace(/^www\./, '') : 'Pasted',
       excerpt: text.slice(0, 300),
       words: countWords(text),
     },
   };
+}
+
+// Applies the reader's own changes. `html` is null when the text itself isn't editable (PDFs).
+// Works offline, unless new pictures were pasted in.
+export async function edit(bundle, { html: raw, title, author, url }) {
+  const { blobs, assets, ...header } = unpack(bundle);
+  if (header.video) Object.assign(header.video, { title, channel: author, edited: true });
+  if (raw === null) return { bundle: await pack({ ...header, text: title }, blobs), words: 0 };
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  prepareImages(doc, resolver(url || 'https://invalid.invalid/'));
+  const result = await embedImages(doc.body.innerHTML, url, blobs);
+  const text = toText(result.html);
+  if (!text && !result.blobs.length) throw new ApiError(422, 'The article is empty.');
+  const thumb = result.blobs.length ? header.thumb || result.thumb : undefined;
+  return { bundle: await pack({ ...header, html: result.html, text, thumb }, result.blobs), words: countWords(text) };
 }
 
 async function captureVideo(id, transcript) {
@@ -133,8 +149,8 @@ async function captureVideo(id, transcript) {
   }, image ? [image.blob] : [], image?.thumb);
 }
 
-async function packVideo(video, blobs, thumb) {
-  const html = DOMPurify.sanitize(videoHtml(video));
+async function packVideo(video, blobs, thumb, before) {
+  const html = DOMPurify.sanitize(before === undefined ? videoHtml(video) : `${before}<hr>${transcriptHtml(video)}`);
   const text = toText(html);
   return {
     bundle: await pack({ html, text, thumb, video }, blobs),
@@ -151,10 +167,12 @@ async function packVideo(video, blobs, thumb) {
 
 // Returns the new bundle, or null when the text doesn't look like a transcript.
 export async function withTranscript(bundle, raw) {
-  const { video, blobs, thumb } = unpack(bundle);
+  const { video, blobs, thumb, html } = unpack(bundle);
   const transcript = parseTranscript(raw, video.chapters);
   if (countWords(transcript.map((s) => s.text).join(' ')) < 10) return null;
-  return packVideo({ ...video, transcript }, blobs, thumb);
+  // After the reader edited the page, add to it rather than building it anew.
+  const before = video.edited ? html : undefined;
+  return packVideo({ ...video, transcript }, blobs, thumb, before);
 }
 
 function startsWith(bytes, text) {
@@ -263,7 +281,7 @@ function extract(doc, pageUrl) {
 
 // Settles on one address per picture and drops everything else about it.
 function prepareImages(doc, resolve) {
-  for (const img of doc.querySelectorAll('img')) {
+  for (const img of doc.querySelectorAll('img:not([data-asset])')) {
     const src = bestSource(img);
     for (const { name } of [...img.attributes]) {
       if (!['alt', 'class', 'id', 'width', 'height'].includes(name)) img.removeAttribute(name);
@@ -299,7 +317,8 @@ function bestSource(img) {
   }
 }
 
-async function embedImages(dirty, pageUrl) {
+// `kept` holds pictures saved earlier, which the HTML refers to by data-asset.
+async function embedImages(dirty, pageUrl, kept = []) {
   const root = DOMPurify.sanitize(dirty, {
     RETURN_DOM: true,
     USE_PROFILES: { html: true, mathMl: true },
@@ -308,6 +327,15 @@ async function embedImages(dirty, pageUrl) {
     SANITIZE_NAMED_PROPS: true, // prefixes ids, so articles can't clash with the app's own
   });
   const images = [...root.querySelectorAll('img')];
+  const keptImage = new Map();
+  for (const img of images) {
+    const n = img.getAttribute('data-asset');
+    img.removeAttribute('data-asset');
+    if (n === null || !kept[n]) continue;
+    if (!keptImage.has(n)) keptImage.set(n, { blob: kept[n], width: Number(img.getAttribute('width')) || 0, height: Number(img.getAttribute('height')) || 0 });
+    img.removeAttribute('src');
+    keptImage.set(img, keptImage.get(n));
+  }
   const bySource = new Map();
   for (const img of images) {
     const src = img.getAttribute('src');
@@ -333,9 +361,9 @@ async function embedImages(dirty, pageUrl) {
   let thumb;
   for (const img of images) {
     const src = img.getAttribute('src');
-    const image = bySource.get(src);
+    const image = keptImage.get(img) || bySource.get(src);
     img.removeAttribute('src');
-    if (!image || (image.width <= 2 && image.height <= 2) || size + image.blob.size > MAX_BUNDLE) {
+    if (!image || (!keptImage.has(img) && image.width <= 2 && image.height <= 2) || size + image.blob.size > MAX_BUNDLE) {
       // Say so when a picture is missing, except for the invisible ones used for tracking.
       const invisible = image ? image.width <= 2 : Number(img.getAttribute('width') || 99) <= 2;
       if (src && !invisible) img.replaceWith(missing(img, src, image ? 'The article is too large.' : failed.get(src)));

@@ -49,7 +49,8 @@ export function findAuthor(doc) {
 }
 
 // "Title - by Jane Doe - Site" says it twice once the author is shown separately.
-export function titleParts({ title, byline }) {
+export function titleParts({ title, byline, edited }) {
+  if (edited) return { title, author: byline || '' }; // exactly as the reader typed it
   const author = cleanAuthor(byline);
   if (!author) return { title, author };
   const first = author.split(/, | and /)[0]; // titles often name only the first of several

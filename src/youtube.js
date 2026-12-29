@@ -102,23 +102,25 @@ const escape = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};
 const link = (href, text) => `<a href="${escape(href)}">${escape(text)}</a>`;
 const linkify = (text) => text.split(/(https?:\/\/[^\s<>"]+)/).map((s, i) => (i % 2 ? link(s, s) : escape(s))).join('');
 
+const timeLink = (id, s) => link(watchUrl(id, s), toTime(s));
+export function transcriptHtml({ id, chapters, transcript }) {
+  return paragraphs(transcript, chapters).map((p) => `${p.chapter ? `<h2>${escape(p.chapter)}</h2>\n` : ''}<p>${
+    p.start === undefined ? '' : `${timeLink(id, p.start)} `}${escape(p.text)}</p>`).join('\n');
+}
+
 export function videoHtml({ id, description, chapters, transcript, image }) {
-  const time = (s) => link(watchUrl(id, s), toTime(s));
   const parts = [];
   if (image) parts.push(`<p><a href="${watchUrl(id)}"><img data-asset="0" width="${image.width}" height="${image.height}" alt=""></a></p>`);
   parts.push(`<p>${link(watchUrl(id), 'Watch on YouTube')}</p>`);
   if (transcript?.length) {
-    for (const p of paragraphs(transcript, chapters)) {
-      if (p.chapter) parts.push(`<h2>${escape(p.chapter)}</h2>`);
-      parts.push(`<p>${p.start === undefined ? '' : `${time(p.start)} `}${escape(p.text)}</p>`);
-    }
+    parts.push(transcriptHtml({ id, chapters, transcript }));
     if (description) parts.push('<hr><h2>Description</h2>');
   }
   for (const block of description ? description.split(/\n\s*\n/) : []) {
     parts.push(`<p>${block.split('\n').map((l) => linkify(l.trim())).join('<br>')}</p>`);
   }
   if (chapters.length && !transcript?.length) {
-    parts.push(`<h2>Chapters</h2><ul>${chapters.map((c) => `<li>${time(c.start)} ${escape(c.title)}</li>`).join('')}</ul>`);
+    parts.push(`<h2>Chapters</h2><ul>${chapters.map((c) => `<li>${timeLink(id, c.start)} ${escape(c.title)}</li>`).join('')}</ul>`);
   }
   return parts.join('\n');
 }

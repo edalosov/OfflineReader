@@ -1,6 +1,10 @@
-// The "Paste an article" page: takes copied text with its headings, links and pictures.
+// The page for pasting an article, also used to edit one that is already saved.
 import DOMPurify from 'dompurify';
 import { cleanAuthor } from './author.js';
+
+let editing = null; // id of the article being edited, or null for a new one
+let changed = false;
+let pictures = []; // addresses of its saved pictures
 
 const $ = (id) => document.getElementById(id);
 const parse = (html) => new DOMParser().parseFromString(html, 'text/html');
@@ -25,8 +29,17 @@ export function cleanPaste(html, text) {
   });
 }
 
+function countPictures() {
+  const count = $('paste-body').querySelectorAll('img:not([data-asset])').length;
+  $('paste-pictures').textContent = count ? `${count} ${editing ? 'new ' : ''}picture${count > 1 ? 's' : ''} will be saved too.` : '';
+}
+function showSavedPictures() {
+  for (const img of $('paste-body').querySelectorAll('img[data-asset]')) img.src = pictures[img.dataset.asset] ?? '';
+}
+
 // Fills in the title and author from the pasted text, unless the reader already typed them.
 function fillIn() {
+  if (editing) return;
   const box = $('paste-body');
   const lines = box.innerText.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!$('paste-title').value) {
@@ -36,19 +49,42 @@ function fillIn() {
     const byline = lines.slice(0, 12).find((l) => /^(written )?by:?\s+\S/i.test(l) && l.length < 80);
     $('paste-author').value = cleanAuthor(byline);
   }
-  const count = box.querySelectorAll('img').length;
-  $('paste-pictures').textContent = count ? `${count} picture${count > 1 ? 's' : ''} will be saved too.` : '';
+  countPictures();
 }
 
-export function openPaste(url = '') {
+// `saved` is { id, kind, title, author, url, excerpt, html, blobs } when editing.
+export function openPaste(url = '', saved = null) {
+  closePaste();
+  editing = saved?.id ?? null;
   $('paste').reset();
-  $('paste-body').replaceChildren();
-  $('paste-pictures').textContent = '';
-  $('paste-url').value = url;
+  $('paste-heading').textContent = saved ? 'Edit article' : 'Paste an article';
+  $('paste-help').hidden = Boolean(saved);
+  $('paste-save').textContent = saved ? 'Save changes' : 'Save article';
+  $('paste-content').hidden = saved?.kind === 'pdf';
+  // A new article starts with the text; when editing, the short fields come first.
+  if (saved) $('paste-save').before($('paste-content'));
+  else $('paste-help').after($('paste-content'));
+  $('paste-summary').hidden = !saved;
+  $('paste-body').innerHTML = saved?.html ?? ''; // cleaned when it was saved
+  $('paste-title').value = saved?.title ?? '';
+  $('paste-author').value = saved?.author ?? '';
+  $('paste-excerpt').value = saved?.excerpt ?? '';
+  $('paste-url').value = saved?.url ?? url;
+  pictures = (saved?.blobs ?? []).map((b) => URL.createObjectURL(b));
+  showSavedPictures();
+  countPictures();
 }
-export const pasteHasText = () => !$('paste').hidden && Boolean($('paste-body').textContent.trim());
+export function closePaste() {
+  pictures.forEach((p) => URL.revokeObjectURL(p));
+  pictures = [];
+  editing = null;
+  changed = false;
+  $('paste-body').replaceChildren();
+}
+export const pasteInUse = () => !$('paste').hidden && (changed || Boolean(editing));
 
-// onSave({ url, pasted: { html, title, author } })
+// onSave({ id, url, excerpt, html, title, author }); id is null for a new article, and
+// html is null when the article's text can't be edited.
 export function setUpPaste(onSave, say) {
   const box = $('paste-body');
   box.addEventListener('paste', (e) => {
@@ -56,15 +92,32 @@ export function setUpPaste(onSave, say) {
     const html = cleanPaste(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'));
     if (!html) return say('There was no text to paste.');
     document.execCommand('insertHTML', false, html); // keeps undo working
+    showSavedPictures();
+    countPictures();
     fillIn();
   });
-  $('paste').onsubmit = (e) => {
+  $('paste').addEventListener('input', () => { changed = true; });
+  $('paste-cancel').onclick = (e) => {
+    if (changed && !confirm('Leave without saving?')) e.preventDefault();
+  };
+  $('paste').onsubmit = async (e) => {
     e.preventDefault();
-    if (!box.innerText.trim() && !box.querySelector('img')) return say('Paste the article first.');
+    const editable = !$('paste-content').hidden;
+    if (editable && !box.innerText.trim() && !box.querySelector('img')) return say('The article is empty.');
     fillIn();
-    onSave({
-      url: $('paste-url').value,
-      pasted: { html: box.innerHTML, title: $('paste-title').value.trim(), author: $('paste-author').value.trim() },
-    });
+    if (!$('paste-title').value.trim()) return say('Give it a title first.');
+    $('paste-save').disabled = true;
+    try {
+      await onSave({
+        id: editing,
+        url: $('paste-url').value.trim(),
+        excerpt: $('paste-excerpt').value.trim(),
+        html: editable ? box.innerHTML : null,
+        title: $('paste-title').value.trim(),
+        author: $('paste-author').value.trim(),
+      });
+    } finally {
+      $('paste-save').disabled = false;
+    }
   };
 }

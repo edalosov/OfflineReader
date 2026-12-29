@@ -48,19 +48,25 @@
 </main>
 
 <form id="paste" hidden>
-  <a href="#">Library</a>
-  <h1>Paste an article</h1>
-  <p>On the article’s page, select the text and pictures and copy them. Then paste them here.</p>
+  <a id="paste-cancel" href="#">Library</a>
+  <h1 id="paste-heading">Paste an article</h1>
+  <p id="paste-help">On the article’s page, select the text and pictures and copy them. Then paste them here.</p>
+  <div id="paste-content">
   <span id="paste-body-label">Article</span>
   <div id="paste-body" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="paste-body-label"></div>
   <p id="paste-pictures" role="status"></p>
+  </div>
   <label for="paste-title">Title</label>
   <input id="paste-title" type="text" autocomplete="off">
   <label for="paste-author">Author <small>optional</small></label>
   <input id="paste-author" type="text" autocomplete="off">
   <label for="paste-url">Link <small>optional</small></label>
   <input id="paste-url" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">
-  <button class="primary">Save article</button>
+  <div id="paste-summary">
+    <label for="paste-excerpt">Summary <small>shown in your list</small></label>
+    <textarea id="paste-excerpt" rows="3"></textarea>
+  </div>
+  <button id="paste-save" class="primary">Save article</button>
 </form>
 
 <div id="reader" hidden>
@@ -70,6 +76,7 @@
     <button id="smaller" aria-label="Smaller text">A−</button>
     <button id="larger" aria-label="Larger text">A+</button>
     <a id="original" target="_blank" rel="noopener noreferrer">Original</a>
+    <a id="edit">Edit</a>
     <button id="archive">Archive</button>
     <div id="progress"></div>
   </nav>
