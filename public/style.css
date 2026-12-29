@@ -71,6 +71,7 @@ input {
 #insecure { margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 8px; font-size: 14px; }
 #add { display: flex; gap: 8px; }
 #add input { flex: 1; }
+#paste-link { margin-top: 10px; font-size: 14px; color: var(--accent); }
 #filters { display: flex; align-items: center; gap: 20px; margin: 20px 0 4px; }
 #filters button { min-height: 44px; color: var(--muted); border-bottom: 2px solid transparent; }
 #filters button[aria-pressed=true] { color: var(--ink); font-weight: 600; border-color: var(--accent); }
@@ -110,6 +111,19 @@ input {
 #tools { display: flex; align-items: center; gap: 16px; padding-top: 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 #bookmark { flex: none; cursor: grab; font-size: 15px; }
 @media (pointer: coarse) { #tools { display: none; } } /* phones have the Share menu */
+
+/* paste an article */
+#paste { max-width: 720px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 20px 80px; display: grid; gap: 8px; }
+#paste > a { justify-self: start; padding: 12px 0; text-decoration: none; font-size: 15px; }
+#paste h1 { font-size: 22px; }
+#paste > p { color: var(--muted); font-size: 15px; }
+#paste label, #paste-body-label { margin-top: 10px; font-weight: 600; font-size: 15px; }
+#paste small { font-weight: 400; color: var(--muted); font-size: 14px; }
+#paste-body { min-height: 220px; max-height: 50vh; overflow: auto; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+#paste-body :is(h1, h2, h3) { font-size: 1.1em; margin: 1em 0 .4em; }
+#paste-body p { margin: 0 0 .8em; }
+#paste-body img { display: none; } /* fetched when saving */
+#paste .primary { justify-self: start; margin-top: 12px; }
 
 /* reader */
 #reader nav {

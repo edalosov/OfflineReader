@@ -32,6 +32,7 @@
     <input id="link" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Paste a link" aria-label="Link to save" required>
     <button class="primary">Save</button>
   </form>
+  <p id="paste-link"><a href="#/paste">Paste an article’s text instead</a></p>
   <div id="filters">
     <button data-tab="unread">Unread</button>
     <button data-tab="archive">Archive</button>
@@ -45,6 +46,22 @@
     <p>Drag this button to your bookmarks bar, then click it on any page to save what you see there. It also works for sites that don’t open from a link, and brings along YouTube transcripts.</p>
   </aside>
 </main>
+
+<form id="paste" hidden>
+  <a href="#">Library</a>
+  <h1>Paste an article</h1>
+  <p>On the article’s page, select the text and pictures and copy them. Then paste them here.</p>
+  <span id="paste-body-label">Article</span>
+  <div id="paste-body" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="paste-body-label"></div>
+  <p id="paste-pictures" role="status"></p>
+  <label for="paste-title">Title</label>
+  <input id="paste-title" type="text" autocomplete="off">
+  <label for="paste-author">Author <small>optional</small></label>
+  <input id="paste-author" type="text" autocomplete="off">
+  <label for="paste-url">Link <small>optional</small></label>
+  <input id="paste-url" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">
+  <button class="primary">Save article</button>
+</form>
 
 <div id="reader" hidden>
   <nav>

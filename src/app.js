@@ -2,6 +2,7 @@ import { request } from './api.js';
 import { titleParts } from './author.js';
 import { bookmarkLink, readSent } from './bookmark.js';
 import { summary, unpack, withTranscript } from './capture.js';
+import { openPaste, pasteHasText, setUpPaste } from './paste.js';
 import * as store from './store.js';
 import { sync } from './sync.js';
 import { OTHER, THEMES, themeOf } from './themes.js';
@@ -84,16 +85,21 @@ async function add(text, sent) {
   if (!url) return say('That doesn’t look like a link.');
   const plain = (u) => u.split('#')[0].replace(/\/$/, '');
   await refresh();
-  const existing = articles.find((a) => plain(a.url) === plain(url));
+  const existing = articles.find((a) => a.url && plain(a.url) === plain(url));
   if (existing) {
+    // Pasting replaces what was saved before, such as a cut-off article.
+    if (sent?.pasted) return setTab(existing.archived ? 'archive' : 'unread'), retry(existing.id, sent);
     if (sent?.transcript && existing.needsTranscript) return addTranscript(existing.id, sent.transcript);
     if (existing.status === 'failed' || (sent && existing.status === 'queued')) return retry(existing.id, sent);
     say('Already saved.');
     setTab(existing.archived ? 'archive' : 'unread');
     return true;
   }
+  return queue(url, sent, url.replace(/^https?:\/\/(www\.)?/, ''));
+}
+async function queue(url, sent, title) {
   await store.put({
-    id: newId(), url, title: url.replace(/^https?:\/\/(www\.)?/, ''), status: 'queued', sent,
+    id: newId(), url, title, status: 'queued', sent,
     addedAt: Date.now(), archived: false, progress: 0,
   });
   setTab('unread');
@@ -222,6 +228,7 @@ function row(a) {
     ready ? themePicker(a) : null,
     ready ? h('button', { textContent: a.archived ? 'Move to unread' : 'Archive', onclick: () => change(a.id, { archived: !a.archived }) }) : null,
     a.status === 'failed' ? h('button', { textContent: 'Try again', onclick: () => retry(a.id) }) : null,
+    a.status === 'failed' ? h('a', { textContent: 'Paste the text', href: `#/paste/${a.id}` }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Open original', href: a.url, target: '_blank', rel: 'noopener noreferrer' }) : null,
     h('button', { textContent: 'Delete', onclick: () => remove(a.id) }));
   return h('li', { className: a.status },
@@ -254,6 +261,7 @@ async function openArticle(id) {
   const urls = blobs.map((b) => URL.createObjectURL(b));
   open = { id, urls };
   document.title = article.title;
+  $('original').hidden = !article.url;
   $('original').href = article.url;
   $('archive').textContent = article.archived ? 'Move to unread' : 'Archive';
   $('article-title').replaceChildren(...titleWithAuthor(article));
@@ -327,11 +335,19 @@ async function showView() {
   }
   const id = /^#\/read\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
   // Signing in is needed to save and sync, never to read what is already here.
+  const paste = /^#\/paste(?:\/([0-9a-f-]{36}))?$/.exec(location.hash);
+  const pasteUrl = paste?.[1] && (await store.get(paste[1]))?.url; // before the form shows
   const login = signedOut && !id;
   $('login').hidden = !login;
-  $('library').hidden = login || Boolean(id);
+  $('library').hidden = login || Boolean(id) || Boolean(paste);
+  $('paste').hidden = login || !paste;
   $('reader').hidden = !id;
   if (id) await openArticle(id);
+  else if (paste) {
+    closeArticle();
+    openPaste(pasteUrl);
+    scrollTo(0, 0);
+  }
   else {
     closeArticle();
     await refresh();
@@ -383,6 +399,12 @@ $('transcript').onsubmit = async (e) => {
   $('transcript-text').value = '';
   openArticle(open.id);
 };
+setUpPaste(async ({ url, pasted }) => {
+  if (url.trim() && !findUrl(url)) return say('That doesn’t look like a link. You can also leave it empty.');
+  if (url.trim()) await add(url, { pasted });
+  else await queue('', { pasted }, pasted.title);
+  location.hash = '';
+}, say);
 $('bookmark').href = bookmarkLink();
 $('bookmark').onclick = (e) => {
   e.preventDefault();
@@ -439,7 +461,7 @@ async function keepUpdated() {
   let waiting = false;
   const hadVersion = Boolean(navigator.serviceWorker.controller);
   const switchOver = () => {
-    const busy = open || syncing || $('link').value || $('search').value || document.activeElement?.matches('select');
+    const busy = open || pasteHasText() || syncing || $('link').value || $('search').value || document.activeElement?.matches('select');
     if (waiting && (document.hidden || !busy)) location.reload();
   };
   navigator.serviceWorker.addEventListener('controllerchange', () => {

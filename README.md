@@ -46,6 +46,9 @@ Share menu. On a computer, use the **Save to Reader** bookmark at the bottom of 
 your browser shows it, so it also saves pages that fail from a link: ones built by scripts, that need your login, or
 that turn servers away.
 
+If neither works, or on a phone, copy the article in your browser and choose **Paste an article's text instead**. Headings,
+links and pictures are kept.
+
 ## YouTube
 
 Paste a video's link to save its title, channel, thumbnail, description and chapters. The video itself isn't downloaded.

@@ -6,7 +6,7 @@
 //   uploaded the server has its content
 //   changed  timestamp of an archive/progress change not yet pushed
 //   deleted  waiting to be deleted on the server
-//   sent         what the bookmark handed over with the link, until it is saved
+//   sent         what the reader handed over (bookmark or paste), until it is saved
 //   text, thumb, needsTranscript  taken from the bundle
 // "version" goes up when the content changes, so other devices know to fetch it again.
 import { downloadContent, request, uploadContent } from './api.js';
@@ -84,6 +84,7 @@ async function pass(onChange) {
     try {
       const { meta, bundle } = await capture(article.url, article.sent);
       const saved = { ...article, ...meta, size: bundle.byteLength, status: 'ready', error: undefined, sent: undefined, ...summary(bundle) };
+      if (article.uploaded) Object.assign(saved, { uploaded: false, version: (article.version || 0) + 1 }); // replaces an earlier copy
       const current = await store.get(article.id);
       if (!current || current.deleted) continue; // removed while it was downloading
       await store.put(saved, bundle);

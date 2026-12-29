@@ -42,8 +42,10 @@ export function summary(bundle) {
   return { text, thumb, needsTranscript: Boolean(video && !video.transcript?.length) };
 }
 
-// `sent` is what the bookmark handed over: a video's transcript, or the page as the reader saw it.
-export async function capture(link, { transcript, page: seen } = {}) {
+// `sent` is what the reader handed over with the link: a video's transcript, the page as
+// their browser showed it, or an article they pasted.
+export async function capture(link, { transcript, page: seen, pasted } = {}) {
+  if (pasted) return capturePasted(link, pasted);
   const id = videoId(link);
   if (id) return captureVideo(id, transcript);
   if (isYouTube(link)) throw new ApiError(422, 'Only single YouTube videos can be saved, not channels or playlists.');
@@ -65,7 +67,7 @@ export async function capture(link, { transcript, page: seen } = {}) {
   const text = toText(html);
   if (text.length < MIN_TEXT && !blobs.length) {
     throw new ApiError(422, seen ? 'No readable text was found on this page.'
-      : 'This site didn’t send the article to the app. On a computer, open the page and click your Save to Reader bookmark.');
+      : 'This site didn’t send the article to the app. Open the page, copy the article, then use “Paste the text” here.');
   }
   return {
     bundle: await pack({ html, text, thumb }, blobs),
@@ -75,6 +77,27 @@ export async function capture(link, { transcript, page: seen } = {}) {
       byline: article.byline,
       site: article.site || site,
       excerpt: (article.excerpt || text).trim().slice(0, 300),
+      words: countWords(text),
+    },
+  };
+}
+
+// Kept exactly as pasted: the reader already chose what belongs to the article.
+async function capturePasted(link, { html: raw, title, author }) {
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  const heading = doc.querySelector('h1');
+  if (heading?.textContent.replace(/\s+/g, ' ').trim() === title) heading.remove(); // shown above the article already
+  prepareImages(doc, resolver(link || 'https://invalid.invalid/'));
+  const { html, blobs, thumb } = await embedImages(doc.body.innerHTML, link);
+  const text = toText(html);
+  return {
+    bundle: await pack({ html, text, thumb }, blobs),
+    meta: {
+      kind: 'article',
+      title: title || text.slice(0, 80) || 'Pasted article',
+      byline: author,
+      site: link ? new URL(link).hostname.replace(/^www\./, '') : 'Pasted',
+      excerpt: text.slice(0, 300),
       words: countWords(text),
     },
   };
@@ -181,17 +204,19 @@ function decode(bytes, type) {
   }
 }
 
+const resolver = (base) => (value) => {
+  try {
+    return new URL(value, base).href;
+  } catch {
+    return '';
+  }
+};
+
 function extract(doc, pageUrl) {
   // Resolve links against the page's own address before anything is moved around.
   const base = new URL(doc.querySelector('base[href]')?.getAttribute('href') || '', pageUrl).href;
   doc.querySelectorAll('base').forEach((el) => el.remove());
-  const resolve = (value) => {
-    try {
-      return new URL(value, base).href;
-    } catch {
-      return '';
-    }
-  };
+  const resolve = resolver(base);
   for (const a of doc.querySelectorAll('a[href]')) {
     const href = a.getAttribute('href');
     if (!href.startsWith('#')) a.setAttribute('href', resolve(href));
@@ -205,15 +230,7 @@ function extract(doc, pageUrl) {
     if (placeholder && !before.textContent.trim()) before.remove();
     ns.replaceWith(doc.importNode(inner));
   }
-  for (const img of doc.querySelectorAll('img')) {
-    const src = bestSource(img);
-    for (const { name } of [...img.attributes]) {
-      if (!['alt', 'class', 'id', 'width', 'height'].includes(name)) img.removeAttribute(name);
-    }
-    if (src) img.setAttribute('src', src.startsWith('data:') ? src : resolve(src));
-    else img.remove();
-  }
-  doc.querySelectorAll('picture source').forEach((el) => el.remove());
+  prepareImages(doc, resolve);
   // Readability throws away galleries and anything inside a button, so lift those
   // pictures out into plain figures, which it keeps.
   for (const box of doc.querySelectorAll('[class*="gallery" i], button')) {
@@ -242,6 +259,19 @@ function extract(doc, pageUrl) {
   fallback.querySelectorAll('nav, footer, script, style, noscript, template, [hidden], [aria-hidden=true]')
     .forEach((el) => el.remove());
   return { html: fallback.innerHTML, title, byline };
+}
+
+// Settles on one address per picture and drops everything else about it.
+function prepareImages(doc, resolve) {
+  for (const img of doc.querySelectorAll('img')) {
+    const src = bestSource(img);
+    for (const { name } of [...img.attributes]) {
+      if (!['alt', 'class', 'id', 'width', 'height'].includes(name)) img.removeAttribute(name);
+    }
+    if (src) img.setAttribute('src', src.startsWith('data:') ? src : resolve(src));
+    else img.remove();
+  }
+  doc.querySelectorAll('picture source').forEach((el) => el.remove());
 }
 
 function bestSource(img) {
