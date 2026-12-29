@@ -259,6 +259,16 @@ function extract(doc, pageUrl) {
     plain.append(...pictures, ...(caption ? [caption] : []));
     box.replaceWith(plain);
   }
+  linkEmbeds(doc);
+  // It also drops blocks that are mostly links, which includes any picture whose caption
+  // credits its source. It never does that to a bare figure, so take the wrappers off.
+  for (const figure of doc.querySelectorAll('figure')) {
+    const pictures = figure.querySelectorAll('img').length;
+    for (let box = figure.parentElement; box?.matches('div'); box = figure.parentElement) {
+      if (box.querySelectorAll('img').length !== pictures || box.textContent.trim() !== figure.textContent.trim()) break;
+      box.replaceWith(figure);
+    }
+  }
 
   const byline = findAuthor(doc); // before Readability takes the page apart
   const title = doc.title.trim();
@@ -277,6 +287,32 @@ function extract(doc, pageUrl) {
   fallback.querySelectorAll('nav, footer, script, style, noscript, template, [hidden], [aria-hidden=true]')
     .forEach((el) => el.remove());
   return { html: fallback.innerHTML, title, byline };
+}
+
+// Embedded posts and videos only work online, so leave a link where they were.
+const EMBEDS = [
+  ['Instagram post', /instagram\.com\/(?:p|reel|tv)\/[\w-]+/],
+  ['Post on X', /(?:twitter|x)\.com\/\w+\/status\/\d+/],
+  ['TikTok video', /tiktok\.com\/@[\w.]+\/video\/\d+/],
+  ['YouTube video', /youtube(?:-nocookie)?\.com\/embed\/[\w-]{11}/],
+  ['Vimeo video', /player\.vimeo\.com\/video\/\d+/],
+  ['Spotify player', /open\.spotify\.com\/embed\/\w+\/\w+/],
+  ['SoundCloud player', /w\.soundcloud\.com\/player\/\?[^"'\s]+/],
+];
+function linkEmbeds(doc) {
+  for (const frame of doc.querySelectorAll('iframe[src], iframe[data-src]')) {
+    const source = decodeSafe(frame.getAttribute('src') || frame.getAttribute('data-src'));
+    for (const [name, pattern] of EMBEDS) {
+      const address = pattern.exec(source)?.[0].replace(/youtube(-nocookie)?\.com\/embed\//, 'youtube.com/watch?v=');
+      if (!address) continue;
+      const link = Object.assign(doc.createElement('a'), { textContent: `${name} (opens online)` });
+      link.setAttribute('href', `https://${/^(player|open|w)\./.test(address) ? '' : 'www.'}${address}`);
+      const figure = doc.createElement('figure');
+      figure.append(link);
+      frame.replaceWith(figure);
+      break;
+    }
+  }
 }
 
 // Settles on one address per picture and drops everything else about it.

@@ -23,6 +23,7 @@ const pages = {
   '/latin': ['text/html; charset=iso-8859-1', Buffer.from(`<title>Caf\u00e9</title><article>${`<p>Un caf\u00e9 tr\u00e8s fort. ${para.repeat(3)}</p>`.repeat(4)}</article>`, 'latin1')],
   '/slow': ['text/html', `<title>Slow Pictures</title><article>${`<p>${para.repeat(4)}</p>`.repeat(4)}<img src="/hangs.png" alt="Never arrives"><div class="image-gallery"><div><img src="/pic.png"><img src="/pic.png?2"></div></div><figure><button><img src="/pic.png?3"></button></figure><p>${para.repeat(4)}</p></article>`],
   '/art': ['text/html', `<title>A painter and her gallery - by Ana Ruiz - Art Weekly</title><script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","author":[{"@id":"#a"},{"@type":"Person","name":"Bo Lee"}]},{"@id":"#a","@type":"Person","name":"ANA RUIZ"}]}</script><article>${'<p>The artist showed new paintings at the museum. Each canvas took a year, and the exhibition drew photographers and curators.</p>'.repeat(6)}</article>`],
+  '/credits': ['text/html', `<title>Silhouettes</title><div class="body"><div class="wrap"><figure><a href="/pic.png"><img src="/pic.png?9"></a><figcaption>from <a href="/x">In Defense of the Silhouette, a long linked credit</a> by Yoona</figcaption></figure></div><p>${para.repeat(4)}</p><p>${para.repeat(4)}</p><div><iframe src="data:text/html,%3Cblockquote data-permalink=%22https%3A%2F%2Fwww.instagram.com%2Fp%2FAbC-12_x%2F%3Futm%22%3E"></iframe></div><p>${para.repeat(4)}</p></div>`],
   '/habits': ['text/html', `<title>Small habits beat willpower</title><meta name="author" content="By Sam Okafor | Staff"><article>${'<p>Pick one task, set a routine, and protect your focus. A calendar with fewer goals helps against distraction and procrastination.</p>'.repeat(6)}</article>`],
   '/app': ['text/html; charset=utf-8', `<title>Built by scripts</title><div id="root"></div><script>
     document.getElementById('root').innerHTML = '<article><h1>Built by scripts</h1>' + ${JSON.stringify(`<p>Only a browser sees ünïcode zinnias. ${para.repeat(4)}</p>`.repeat(5))} + '<img src="/pic.png"></article>';</script>`],
@@ -213,6 +214,27 @@ try {
   await c.page.getByText('Picture not saved: Never arrives (The site took too long to answer)').waitFor();
   assert.equal(await c.page.locator('#article-body img').count(), 3);
   await c.page.click('#back');
+
+  await save(c.page, `${SITE}/credits`);
+  await c.page.getByRole('link', { name: 'Silhouettes' }).click();
+  await c.page.getByText('In Defense of the Silhouette').waitFor();
+  assert.equal(await c.page.locator('#article-body img').count(), 1);
+  assert.equal(await c.page.getByRole('link', { name: 'Instagram post' }).getAttribute('href'), 'https://www.instagram.com/p/AbC-12_x');
+  // A screenshot can be pasted where the post was.
+  await c.page.click('#edit');
+  await c.page.locator('#paste').waitFor();
+  await c.page.locator('#paste-body').evaluate(async (el, b64) => {
+    el.focus();
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(b64), (x) => x.charCodeAt(0))], 'shot.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, png.toString('base64'));
+  await c.page.getByText('1 new picture will be saved').waitFor();
+  await c.page.click('#paste-save');
+  await c.page.waitForFunction(() => document.querySelectorAll('#article-body img').length === 2);
+  await c.page.click('#back');
+  await c.page.locator('#list li', { hasText: 'Silhouettes' }).getByText('Delete').click();
+  step('keeps pictures with linked credits, links embeds, and accepts pasted screenshots');
 
   await save(c.page, `${SITE}/art`);
   await save(c.page, `${SITE}/habits`);

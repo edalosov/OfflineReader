@@ -83,13 +83,24 @@ export function closePaste() {
 }
 export const pasteInUse = () => !$('paste').hidden && (changed || Boolean(editing));
 
+const dataUrl = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(file);
+});
+
 // onSave({ id, url, excerpt, html, title, author }); id is null for a new article, and
 // html is null when the article's text can't be edited.
 export function setUpPaste(onSave, say) {
   const box = $('paste-body');
-  box.addEventListener('paste', (e) => {
+  box.addEventListener('paste', async (e) => {
     e.preventDefault();
-    const html = cleanPaste(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'));
+    const [copied, text] = [e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain')];
+    // A screenshot or a single copied picture: use the picture itself, as its site may refuse to send it.
+    const file = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'));
+    const justPicture = file && !parse(copied).body.textContent.trim() && !text.trim();
+    const html = justPicture ? `<img src="${await dataUrl(file)}">` : cleanPaste(copied, text);
     if (!html) return say('There was no text to paste.');
     document.execCommand('insertHTML', false, html); // keeps undo working
     showSavedPictures();
