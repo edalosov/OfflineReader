@@ -40,6 +40,10 @@
   <div id="themes" role="group" aria-label="Themes" hidden></div>
   <ul id="list"></ul>
   <p id="empty" hidden></p>
+  <aside id="tools">
+    <a id="bookmark" class="primary" draggable="true">Save to Reader</a>
+    <p>Drag this button to your bookmarks bar, then click it on any page to save that page. On YouTube it brings the transcript along.</p>
+  </aside>
 </main>
 
 <div id="reader" hidden>
@@ -56,6 +60,12 @@
     <h1 id="article-title"></h1>
     <p id="article-meta"></p>
     <div id="article-body"></div>
+    <form id="transcript" hidden>
+      <h2>Add the transcript</h2>
+      <p>YouTube only shows it in your own browser. <a id="transcript-link" target="_blank" rel="noopener noreferrer">Open the video</a>, choose <b>…more</b> under it, then <b>Show transcript</b>. Copy the text and paste it here.</p>
+      <textarea id="transcript-text" rows="6" aria-label="Transcript" required></textarea>
+      <button class="primary">Add transcript</button>
+    </form>
   </article>
 </div>
 

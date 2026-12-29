@@ -1,9 +1,11 @@
 import { request } from './api.js';
 import { titleParts } from './author.js';
-import { unpack } from './capture.js';
+import { bookmarkLink } from './bookmark.js';
+import { summary, unpack, withTranscript } from './capture.js';
 import * as store from './store.js';
 import { sync } from './sync.js';
 import { OTHER, THEMES, themeOf } from './themes.js';
+import { videoId, watchUrl } from './youtube.js';
 
 const $ = (id) => document.getElementById(id);
 function h(tag, props = {}, ...children) {
@@ -71,25 +73,27 @@ function findUrl(text) {
     for (const key of [...url.searchParams.keys()]) {
       if (/^utm_|^(fbclid|gclid|mc_cid|mc_eid)$/.test(key)) url.searchParams.delete(key);
     }
-    return url.href;
+    const video = videoId(url.href);
+    return video ? watchUrl(video) : url.href;
   } catch {
     return null;
   }
 }
-async function add(text) {
+async function add(text, transcript) {
   const url = findUrl(text);
   if (!url) return say('That doesn’t look like a link.');
   const plain = (u) => u.split('#')[0].replace(/\/$/, '');
   await refresh();
   const existing = articles.find((a) => plain(a.url) === plain(url));
   if (existing) {
+    if (transcript && existing.needsTranscript) return addTranscript(existing.id, transcript);
     if (existing.status === 'failed') return retry(existing.id);
     say('Already saved.');
     setTab(existing.archived ? 'archive' : 'unread');
     return true;
   }
   await store.put({
-    id: newId(), url, title: url.replace(/^https?:\/\/(www\.)?/, ''), status: 'queued',
+    id: newId(), url, title: url.replace(/^https?:\/\/(www\.)?/, ''), status: 'queued', transcript,
     addedAt: Date.now(), archived: false, progress: 0,
   });
   setTab('unread');
@@ -102,6 +106,20 @@ async function add(text) {
 function newId() {
   const hex = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
   return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+async function addTranscript(id, raw) {
+  const updated = await withTranscript(await store.content(id), raw);
+  if (!updated) return say('That doesn’t look like a transcript.');
+  const { bundle, meta } = updated;
+  const article = await store.get(id);
+  await store.put({
+    ...article, ...meta, ...summary(bundle), size: bundle.byteLength,
+    version: (article.version || 0) + 1, uploaded: false,
+  }, bundle);
+  say('Transcript added.');
+  await refresh();
+  runSync();
+  return true;
 }
 async function retry(id) {
   await store.update(id, (a) => ({ ...a, status: 'queued', error: undefined }));
@@ -193,7 +211,7 @@ function row(a) {
   const minutes = Math.max(1, Math.round((a.words || 0) / 230));
   const left = a.progress > 0.02 && a.progress < 0.97 ? `${Math.max(1, Math.round(minutes * (1 - a.progress)))} min left` : `${minutes} min`;
   const details = ready
-    ? [a.site, a.kind === 'pdf' ? 'PDF' : left].filter(Boolean).join(' · ')
+    ? [a.site, a.kind === 'pdf' ? 'PDF' : a.needsTranscript ? 'Video without transcript' : a.kind === 'video' ? `Video, ${left} read`.replace('left read', 'left') : left].filter(Boolean).join(' · ')
     : a.status === 'failed' ? a.error 
     : problem ? `Not saved yet: ${problem}`
     : offline ? 'Will be saved when you’re back online' : 'Saving…';
@@ -241,6 +259,8 @@ async function openArticle(id) {
   $('article-title').replaceChildren(...titleWithAuthor(article));
   $('article-meta').textContent = article.site || '';
   const body = $('article-body');
+  $('transcript').hidden = !article.needsTranscript;
+  $('transcript-link').href = article.url;
   if (article.kind === 'pdf') {
     body.replaceChildren(h('p', {}, h('a', { className: 'primary', href: urls[0], target: '_blank', textContent: 'Open PDF' })));
   } else {
@@ -295,6 +315,15 @@ const saveProgress = (() => {
 // ---------- views ----------
 
 async function showView() {
+  if (location.hash.startsWith('#/add/')) { // sent by the bookmark
+    let sent = {};
+    try {
+      sent = JSON.parse(decodeURIComponent(location.hash.slice(6)));
+    } catch { /* cut off or malformed */ }
+    history.replaceState(null, '', '/');
+    if (sent.url) await add(String(sent.url), sent.transcript && String(sent.transcript));
+    else say('That page couldn’t be added.');
+  }
   const id = /^#\/read\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
   // Signing in is needed to save and sync, never to read what is already here.
   const login = signedOut && !id;
@@ -347,6 +376,17 @@ $('login').onsubmit = async (e) => {
     $('login-error').textContent = err.status ? err.message : 'Can’t reach the server.';
   }
 };
+$('transcript').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!(await addTranscript(open.id, $('transcript-text').value))) return;
+  $('transcript-text').value = '';
+  openArticle(open.id);
+};
+$('bookmark').href = bookmarkLink();
+$('bookmark').onclick = (e) => {
+  e.preventDefault();
+  say('Drag this button up to your bookmarks bar.');
+};
 $('search').oninput = renderList;
 document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 $('smaller').onclick = () => setSize(Number(localStorage.size) - 1);
@@ -398,7 +438,7 @@ async function keepUpdated() {
   let waiting = false;
   const hadVersion = Boolean(navigator.serviceWorker.controller);
   const switchOver = () => {
-    const busy = open || $('link').value || $('search').value || document.activeElement?.matches('select');
+    const busy = open || syncing || $('link').value || $('search').value || document.activeElement?.matches('select');
     if (waiting && (document.hidden || !busy)) location.reload();
   };
   navigator.serviceWorker.addEventListener('controllerchange', () => {

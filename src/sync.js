@@ -6,9 +6,11 @@
 //   uploaded the server has its content
 //   changed  timestamp of an archive/progress change not yet pushed
 //   deleted  waiting to be deleted on the server
-//   text, thumb  search text and preview, taken from the bundle
+//   transcript   text handed over with a video link, until it is saved
+//   text, thumb, needsTranscript  taken from the bundle
+// "version" goes up when the content changes, so other devices know to fetch it again.
 import { downloadContent, request, uploadContent } from './api.js';
-import { capture, unpack } from './capture.js';
+import { capture, summary } from './capture.js';
 import * as store from './store.js';
 
 let running = false;
@@ -59,14 +61,18 @@ async function pass(onChange) {
   }
   onChange();
   for (const r of remote.sort((a, b) => b.addedAt - a.addedAt)) {
-    if (local.has(r.id)) {
+    const mine = local.get(r.id);
+    if (mine && !(mine.uploaded && (r.version || 0) > (mine.version || 0))) {
       await store.update(r.id, (a) => (a.changed || a.deleted ? null : { ...a, archived: r.archived, progress: r.progress, theme: r.theme }));
       continue;
     }
     try {
       const bundle = await downloadContent(r.id, r.size);
-      const { text, thumb } = unpack(bundle);
-      await store.put({ ...r, status: 'ready', uploaded: true, text, thumb }, bundle);
+      const fresh = { ...r, status: 'ready', uploaded: true, ...summary(bundle) };
+      const now = await store.get(r.id);
+      if (now?.deleted) continue;
+      if (now?.changed) Object.assign(fresh, { changed: now.changed, archived: now.archived, progress: now.progress, theme: now.theme });
+      await store.put(fresh, bundle);
     } catch (err) {
       if (err.status !== 404) throw err; // 404: deleted on another device just now
     }
@@ -76,9 +82,8 @@ async function pass(onChange) {
   const queued = (await store.all()).filter((a) => a.status === 'queued' && !a.deleted);
   for (const article of queued.sort((a, b) => a.addedAt - b.addedAt)) {
     try {
-      const { meta, bundle } = await capture(article.url);
-      const { text, thumb } = unpack(bundle);
-      const saved = { ...article, ...meta, size: bundle.byteLength, status: 'ready', error: undefined, text, thumb };
+      const { meta, bundle } = await capture(article.url, article.transcript);
+      const saved = { ...article, ...meta, size: bundle.byteLength, status: 'ready', error: undefined, transcript: undefined, ...summary(bundle) };
       const current = await store.get(article.id);
       if (!current || current.deleted) continue; // removed while it was downloading
       await store.put(saved, bundle);
@@ -98,7 +103,11 @@ async function upload(article) {
   await uploadContent(article.id, await store.content(article.id));
   const { text, thumb, ...meta } = article;
   await request('PUT', `articles/${article.id}`, meta);
-  await store.update(article.id, (a) => ({ ...a, uploaded: true, changed: a.changed === article.changed ? 0 : a.changed }));
+  await store.update(article.id, (a) => ({
+    ...a,
+    uploaded: a.version === article.version, // false if the content changed again meanwhile
+    changed: a.changed === article.changed ? 0 : a.changed,
+  }));
 }
 async function pushState(article) {
   try {

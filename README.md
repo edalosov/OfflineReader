@@ -4,6 +4,7 @@ Paste a link and the article's text and pictures are saved, so you can read it l
 
 - Works in any browser and can be installed as an app on a phone or computer
 - Shows who wrote each article next to its title
+- Saves YouTube videos as something to read: thumbnail, description, chapters and transcript
 - Sorts articles by theme (art, productivity, technology…) from their text. You can change any of them or add your own
 - Keeps your place, searches the full text, and archives what you've read
 - Syncs between devices; anything you do offline is sent when you reconnect
@@ -41,11 +42,15 @@ who has the address can read, add and delete articles, so keep the address to yo
 The app creates its own tables. If a step is missing, it says which one at the top of the page.
 
 Open the address on the phone and choose **Add to Home Screen**. On Android, the app then appears in the
-Share menu. On a computer, a bookmark with this address saves the page you're on (put in your own address):
+Share menu. On a computer, use the **Save to Reader** bookmark at the bottom of the library.
 
-```
-javascript:location='https://YOUR-ADDRESS/?url='+encodeURIComponent(location.href)
-```
+## YouTube
+
+Paste a video's link to save its title, channel, thumbnail, description and chapters. The video itself isn't downloaded.
+
+YouTube doesn't give transcripts to servers, so that part comes from your browser. On a computer, drag **Save to Reader**
+from the bottom of the library to your bookmarks bar and click it on the video's page. Or open the saved video in the
+app and paste the text from YouTube's **Show transcript** panel.
 
 ## Settings
 

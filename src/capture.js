@@ -4,6 +4,7 @@ import { Readability } from '@mozilla/readability';
 import DOMPurify from 'dompurify';
 import { ApiError, fetchRemote } from './api.js';
 import { findAuthor } from './author.js';
+import { isYouTube, parseTranscript, readWatchPage, videoHtml, videoId, watchUrl } from './youtube.js';
 
 const MAX_IMAGE_WIDTH = 1600;
 const MAX_IMAGES = 150;
@@ -35,7 +36,17 @@ export function unpack(buffer) {
 
 // ---------- capture ----------
 
-export async function capture(link) {
+// What the device keeps next to an article's details, read from its bundle.
+export function summary(bundle) {
+  const { text, thumb, video } = unpack(bundle);
+  return { text, thumb, needsTranscript: Boolean(video && !video.transcript?.length) };
+}
+
+export async function capture(link, transcript) {
+  const id = videoId(link);
+  if (id) return captureVideo(id, transcript);
+  if (isYouTube(link)) throw new ApiError(422, 'Only single YouTube videos can be saved, not channels or playlists.');
+
   const page = await fetchRemote(link);
   const site = new URL(page.url).hostname.replace(/^www\./, '');
   const isPdf = page.type.includes('pdf') || startsWith(page.bytes, '%PDF-');
@@ -63,6 +74,60 @@ export async function capture(link) {
       words: countWords(text),
     },
   };
+}
+
+async function captureVideo(id, transcript) {
+  const embed = `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl(id))}`;
+  const [page, basics] = await Promise.allSettled([fetchRemote(watchUrl(id)), fetchRemote(embed)]);
+  for (const { reason } of [page, basics]) if (reason?.status === 0 || reason?.status === 401) throw reason;
+  const text = ({ value }) => (value ? new TextDecoder().decode(value.bytes) : '');
+  const details = readWatchPage(text(page));
+  if (basics.value) {
+    const { title, author_name: channel } = JSON.parse(text(basics));
+    details.title ||= title;
+    details.channel ||= channel;
+  }
+  if (!details.title) throw new ApiError(422, 'YouTube doesn’t show this video. It may be private or deleted.');
+
+  let image;
+  for (const [name, crop] of [['maxresdefault', false], ['hqdefault', true]]) {
+    try {
+      image = await loadImage(`https://i.ytimg.com/vi/${id}/${name}.jpg`, crop);
+      break;
+    } catch (err) {
+      if (err.status === 0 || err.status === 401) throw err;
+    }
+  }
+  const { title, channel, description = '', chapters = [] } = details;
+  return packVideo({
+    id, title, channel, description, chapters,
+    transcript: transcript ? parseTranscript(transcript, chapters) : [],
+    image: image && { width: image.width, height: image.height },
+  }, image ? [image.blob] : [], image?.thumb);
+}
+
+async function packVideo(video, blobs, thumb) {
+  const html = DOMPurify.sanitize(videoHtml(video));
+  const text = toText(html);
+  return {
+    bundle: await pack({ html, text, thumb, video }, blobs),
+    meta: {
+      kind: 'video',
+      title: video.title,
+      byline: video.channel,
+      site: 'YouTube',
+      excerpt: (video.description || text).replace(/\s+/g, ' ').slice(0, 300),
+      words: countWords(text),
+    },
+  };
+}
+
+// Returns the new bundle, or null when the text doesn't look like a transcript.
+export async function withTranscript(bundle, raw) {
+  const { video, blobs, thumb } = unpack(bundle);
+  const transcript = parseTranscript(raw, video.chapters);
+  if (countWords(transcript.map((s) => s.text).join(' ')) < 10) return null;
+  return packVideo({ ...video, transcript }, blobs, thumb);
 }
 
 function startsWith(bytes, text) {
@@ -272,7 +337,7 @@ function missing(img, src, reason = 'It took too long.') {
   return note;
 }
 
-async function loadImage(src) {
+async function loadImage(src, letterboxed = false) {
   let blob;
   if (src.startsWith('data:')) {
     const [, type, base64, data] = /^data:([^;,]*)[^,]*?(;base64)?,(.*)$/s.exec(src) || [];
@@ -288,17 +353,21 @@ async function loadImage(src) {
   if (blob.type === 'image/svg+xml') return { blob };
 
   const bitmap = await createImageBitmap(blob);
-  const { width: w, height: h } = bitmap;
+  const w = bitmap.width;
+  // YouTube's smaller thumbnails have black bars above and below.
+  const h = letterboxed ? Math.round((w * 9) / 16) : bitmap.height;
+  const top = (bitmap.height - h) / 2;
   const scale = Math.min(1, MAX_IMAGE_WIDTH / w);
   const width = Math.round(w * scale);
   const height = Math.max(1, Math.round(h * scale));
   // GIFs may be animated, and small files gain nothing from re-encoding.
-  if (blob.type !== 'image/gif' && (scale < 1 || blob.size > 150_000)) {
+  if (letterboxed) blob = await encode(draw(bitmap, 0, top, w, h, width, height), 0.85);
+  else if (blob.type !== 'image/gif' && (scale < 1 || blob.size > 150_000)) {
     const smaller = await encode(draw(bitmap, 0, 0, w, h, width, height), 0.82);
     if (smaller && smaller.size < blob.size) blob = smaller;
   }
   const side = Math.min(w, h);
-  const thumb = draw(bitmap, (w - side) / 2, (h - side) / 2, side, side, 144, 144).toDataURL('image/jpeg', 0.7);
+  const thumb = draw(bitmap, (w - side) / 2, top + (h - side) / 2, side, side, 144, 144).toDataURL('image/jpeg', 0.7);
   bitmap.close();
   return { blob, width, height, thumb };
 }

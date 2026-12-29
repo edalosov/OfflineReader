@@ -49,6 +49,20 @@ async function start(port, env) {
 }
 const PORT = Number(process.env.TEST_PORT) || 3987;
 const DB = process.env.DATABASE_URL;
+// Stands in for YouTube, inside the browser.
+const captions = (word) => `Transcript\nSearch in video\n${Array.from({ length: 40 }, (_, i) => `0:${String(i).padStart(2, '0')}\n${i} seconds\n${word} number ${i} of the talk${i % 5 ? '' : '.'}`).join('\n')}\nEnglish (auto-generated)`;
+const ytData = { a: { videoPrimaryInfoRenderer: { title: { runs: [{ text: 'A Talk <b>on</b> Lamps' }] } }, videoOwnerRenderer: { title: { runs: [{ text: 'Harbour Channel' }] } },
+  attributedDescription: { content: 'All about lamps.\nhttps://example.com/lamps' },
+  list: [['Start', '0:00'], ['Bright part', '0:20']].map(([t, d]) => ({ macroMarkersListItemRenderer: { title: { simpleText: t }, timeDescription: { simpleText: d } } })) } };
+async function fakeYouTube(context) {
+  await context.route((url) => url.pathname === '/api' && /youtube|ytimg/.test(url.searchParams.get('url') || ''), (r) => {
+    const target = new URL(r.request().url()).searchParams.get('url');
+    if (target.includes('ytimg')) return target.includes('hqdefault') ? r.fulfill({ body: png, headers: { 'X-Source-Type': 'image%2Fpng', 'X-Source-Url': encodeURIComponent(target) } }) : r.fulfill({ status: 502, json: { error: 'no' } });
+    if (target.includes('oembed')) return r.fulfill({ status: 502, json: { error: 'no' } });
+    return r.fulfill({ body: `<script>var ytInitialData = ${JSON.stringify(ytData)};</script>`, headers: { 'X-Source-Type': 'text%2Fhtml', 'X-Source-Url': encodeURIComponent(target) } });
+  });
+  await context.route('https://www.youtube.com/**', (r) => r.fulfill({ contentType: 'text/html', body: `<ytd-video-description-transcript-section-renderer><button onclick="setTimeout(()=>{document.querySelector('[target-id]').hidden=false},400)">Show transcript</button></ytd-video-description-transcript-section-renderer><div target-id="engagement-panel-searchable-transcript" hidden style="white-space:pre">${captions('Bookmarked')}</div>` }));
+}
 async function wipe() {
   if (!DB) return rmSync(dir, { recursive: true });
   const client = new pg.Client(DB);
@@ -217,6 +231,47 @@ try {
   if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/themes-phone.png` });
   if (SHOTS) await c.page.click('#themes button');
   if (SHOTS) await c.page.screenshot({ path: `${SHOTS}/themes.png` });
+  await fakeYouTube(c.context);
+  await save(c.page, 'https://youtu.be/abcdefghijk?si=1');
+  await c.page.getByText('Video without transcript').waitFor();
+  await b.page.getByRole('link', { name: 'Library' }).click().catch(() => {});
+  await c.page.getByText('· up to date').waitFor();
+  await b.page.goto('about:blank');
+  await b.page.goto(APP);
+  await b.page.getByText('Video without transcript').waitFor();
+  await c.page.getByRole('link', { name: 'A Talk <b>on</b> Lamps by Harbour Channel' }).click();
+  await c.page.fill('#transcript-text', 'hello');
+  await c.page.click('#transcript button');
+  await c.page.getByText('doesn’t look like a transcript').waitFor();
+  await c.page.fill('#transcript-text', captions('Pasted'));
+  await c.page.click('#transcript button');
+  await c.page.getByRole('heading', { name: 'Bright part' }).waitFor();
+  const body = await c.page.innerText('#article-body');
+  assert.match(body, /Pasted number 39 of the talk/);
+  assert.doesNotMatch(body, /auto-generated|seconds|Search in video/);
+  assert.equal(await c.page.getByRole('link', { name: '0:20' }).getAttribute('href'), 'https://www.youtube.com/watch?v=abcdefghijk&t=20s');
+  await c.page.click('#back');
+  await c.page.getByText('· up to date').waitFor();
+  await b.page.goto('about:blank');
+  await b.page.goto(APP);
+  await b.page.getByText('Video, 1 min').waitFor();
+  await b.page.fill('#search', 'pasted');
+  assert.equal(await b.page.locator('#list li').count(), 1);
+  await b.page.fill('#search', '');
+  step('YouTube: details, pasted transcript with chapters, synced to the other device');
+
+  const bookmark = decodeURIComponent((await c.page.getAttribute('#bookmark', 'href')).replace('javascript:', ''));
+  await c.page.goto('https://www.youtube.com/watch?v=ABCDEFGHIJK');
+  await c.page.evaluate((code) => { (0, eval)(code); }, bookmark);
+  await c.page.waitForURL(`${APP}/`);
+  await c.page.locator('#list li', { hasText: 'Video, 1 min' }).nth(1).waitFor();
+  await c.page.locator('#list h2 a').first().click();
+  await c.page.getByText('Bookmarked number 39').waitFor();
+  await c.page.click('#back');
+  for (let n = 0; n < 2; n++) await c.page.locator('#list li', { hasText: 'Lamps' }).first().getByText('Delete').click();
+  await c.page.waitForTimeout(6500);
+  await c.page.getByText('· up to date').waitFor();
+  step('the bookmark brings a video and its transcript');
   step('shows the author; sorts by theme; a theme you choose reaches the other device');
   step('a picture that never loads is explained and doesn’t hold up the article; galleries are kept');
   step('a server that lost its data is refilled from a device');

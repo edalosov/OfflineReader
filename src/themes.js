@@ -66,6 +66,7 @@ const guesses = new Map();
 export function themeOf(article) {
   if (article.theme) return article.theme;
   if (article.kind === 'pdf') return OTHER; // only its file name is known
-  if (!guesses.has(article.id)) guesses.set(article.id, guessTheme(article));
-  return guesses.get(article.id);
+  const key = `${article.id} ${article.version || 0}`;
+  if (!guesses.has(key)) guesses.set(key, guessTheme(article));
+  return guesses.get(key);
 }
