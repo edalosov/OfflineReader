@@ -250,21 +250,20 @@ function row(a) {
     a.status === 'failed' ? h('button', { textContent: 'Try again', onclick: () => retry(a.id) }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Paste the text', href: `#/paste/${a.id}` }) : null,
     a.status === 'failed' ? h('a', { textContent: 'Open original', href: a.url, target: '_blank', rel: 'noopener noreferrer' }) : null,
-    h('button', { textContent: 'Delete', onclick: () => remove(a.id) }));
+    h('button', { textContent: 'Delete', onclick: () => remove(a.id) }),
+    // Shows the current state; clicking switches it.
+    ready ? h('button', {
+      className: 'toggle', textContent: a.read ? 'Read' : 'Unread', title: readLabel(a),
+      ariaLabel: `${a.read ? 'Read' : 'Unread'}. ${readLabel(a)}`,
+      onclick: () => change(a.id, { read: !a.read }),
+    }) : null);
   return h('li', { className: `${a.status}${ready && a.read ? ' read' : ''}` },
     h('div', { className: 'body' },
       h('h2', {}, title),
       ready && a.excerpt ? h('p', { className: 'excerpt', textContent: a.excerpt }) : null,
-      h('p', { className: 'details', textContent: details }),
-      actions),
-    h('div', { className: 'side' },
-      a.thumb ? h('img', { src: a.thumb, alt: '', width: 72, height: 72 }) : null,
-      // Shows the current state; clicking switches it.
-      ready ? h('button', {
-        className: 'toggle', textContent: a.read ? '✓ Read' : 'Unread', title: readLabel(a),
-        ariaLabel: `${a.read ? 'Read' : 'Unread'}. ${readLabel(a)}`,
-        onclick: () => change(a.id, { read: !a.read }),
-      }) : null));
+      h('p', { className: 'details', textContent: details })),
+    a.thumb ? h('img', { src: a.thumb, alt: '', width: 72, height: 72 }) : null,
+    actions);
 }
 
 function renderStatus() {

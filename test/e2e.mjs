@@ -336,7 +336,7 @@ try {
   assert.equal(await c.page.locator('#list li.ready').count(), await c.page.locator(UNREAD).count());
   await c.context.setOffline(true);
   await built(c.page).getByText('Unread', { exact: true }).click();
-  await built(c.page).getByText('✓ Read').waitFor();
+  await built(c.page).getByText('Read', { exact: true }).waitFor();
   // Edit offline, then sync.
   await c.page.locator('#list li', { hasText: 'Built by scripts' }).getByText('Edit', { exact: true }).click();
   await c.page.getByText('Edit article').waitFor();
@@ -357,7 +357,7 @@ try {
   await b.page.goto('about:blank');
   await b.page.goto(APP);
   await b.page.getByText('My summary').waitFor();
-  await built(b.page).getByText('✓ Read').waitFor();
+  await built(b.page).getByText('Read', { exact: true }).waitFor();
   if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/read-phone.png` });
   await b.page.getByRole('link', { name: 'My own title - by hand by Editor' }).click();
   await b.page.locator('#article-body').getByText('Added sentence.').waitFor();
