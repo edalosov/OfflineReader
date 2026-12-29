@@ -144,6 +144,16 @@ function extract(doc, pageUrl) {
     else img.remove();
   }
   doc.querySelectorAll('picture source').forEach((el) => el.remove());
+  // Readability throws away galleries and anything inside a button, so lift those
+  // pictures out into plain figures, which it keeps.
+  for (const box of doc.querySelectorAll('[class*="gallery" i], button')) {
+    const pictures = [...box.querySelectorAll('img')];
+    if (!box.isConnected || !pictures.length || box.querySelector('p, h1, h2, h3')) continue;
+    const caption = box.querySelector('figcaption');
+    const plain = doc.createElement(box.closest('figure') && !box.matches('figure') ? 'div' : 'figure');
+    plain.append(...pictures, ...(caption ? [caption] : []));
+    box.replaceWith(plain);
+  }
 
   const title = doc.title.trim();
   const fallback = doc.body.cloneNode(true);
@@ -204,6 +214,7 @@ async function embedImages(dirty, pageUrl) {
   }
   const queue = [...bySource.keys()];
   const deadline = Date.now() + ALL_IMAGES_TIMEOUT;
+  const failed = new Map();
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let src; Date.now() < deadline && (src = queue.shift()); ) {
       try {
@@ -211,6 +222,7 @@ async function embedImages(dirty, pageUrl) {
       } catch (err) {
         // A missing picture is fine; losing the connection or session is not.
         if (err.status === 0 || err.status === 401) throw err;
+        failed.set(src, err.status ? err.message : 'It isn’t in a format this browser can read.');
       }
     }
   }));
@@ -219,15 +231,14 @@ async function embedImages(dirty, pageUrl) {
   let size = 0;
   let thumb;
   for (const img of images) {
-    const image = bySource.get(img.getAttribute('src'));
+    const src = img.getAttribute('src');
+    const image = bySource.get(src);
     img.removeAttribute('src');
     if (!image || (image.width <= 2 && image.height <= 2) || size + image.blob.size > MAX_BUNDLE) {
-      const alt = img.getAttribute('alt')?.trim();
-      if (alt) {
-        const note = document.createElement('em');
-        note.textContent = `[Image: ${alt}]`;
-        img.replaceWith(note);
-      } else img.remove();
+      // Say so when a picture is missing, except for the invisible ones used for tracking.
+      const invisible = image ? image.width <= 2 : Number(img.getAttribute('width') || 99) <= 2;
+      if (src && !invisible) img.replaceWith(missing(img, src, image ? 'The article is too large.' : failed.get(src)));
+      else img.remove();
       continue;
     }
     if (image.index === undefined) {
@@ -247,6 +258,16 @@ async function embedImages(dirty, pageUrl) {
     if (href.startsWith(`${pageBase}#`)) a.setAttribute('href', href.slice(pageBase.length));
   }
   return { html: root.innerHTML, blobs, thumb };
+}
+
+function missing(img, src, reason = 'It took too long.') {
+  const alt = img.getAttribute('alt')?.trim();
+  const text = `Picture not saved${alt ? `: ${alt}` : ''} (${reason.replace(/\.$/, '')})`;
+  const inLink = img.closest('a');
+  const note = document.createElement(inLink || !/^https?:/.test(src) ? 'em' : 'a');
+  note.textContent = `[${text}]`;
+  if (note.matches('a')) note.setAttribute('href', src);
+  return note;
 }
 
 async function loadImage(src) {

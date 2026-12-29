@@ -21,7 +21,7 @@ const pages = {
     <script>window.hacked=1</script><p onclick="window.hacked=1">${para.repeat(8)} <a href="/other">relative link</a> <a href="#note">note</a></p>
     ${`<p>${para.repeat(8)}</p>`.repeat(8)}<p id="note">Footnote about zebras. ${para.repeat(3)}</p></article>`],
   '/latin': ['text/html; charset=iso-8859-1', Buffer.from(`<title>Caf\u00e9</title><article>${`<p>Un caf\u00e9 tr\u00e8s fort. ${para.repeat(3)}</p>`.repeat(4)}</article>`, 'latin1')],
-  '/slow': ['text/html', `<title>Slow Pictures</title><article>${`<p>${para.repeat(4)}</p>`.repeat(4)}<img src="/hangs.png" alt="Never arrives"></article>`],
+  '/slow': ['text/html', `<title>Slow Pictures</title><article>${`<p>${para.repeat(4)}</p>`.repeat(4)}<img src="/hangs.png" alt="Never arrives"><div class="image-gallery"><div><img src="/pic.png"><img src="/pic.png?2"></div></div><figure><button><img src="/pic.png?3"></button></figure><p>${para.repeat(4)}</p></article>`],
   '/empty': ['text/html', '<title>App</title><div id="root"></div>'],
   '/doc.pdf': ['application/pdf', Buffer.concat([Buffer.from('%PDF-1.4 fake'), randomBytes(8_000_000)])],
   '/pic.png': ['image/png', png],
@@ -29,7 +29,7 @@ const pages = {
 const site = http.createServer((req, res) => {
   if (req.url === '/hangs.png') return; // never answers
   if (req.url === '/moved') return res.writeHead(302, { Location: '/story' }).end();
-  const hit = pages[req.url];
+  const hit = pages[req.url.split('?')[0]];
   if (!hit) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': hit[0] }).end(hit[1]);
 });
@@ -191,7 +191,11 @@ try {
   await c.page.getByText('2 on this device').waitFor();
   await save(c.page, `${SITE}/slow`);
   await c.page.getByRole('link', { name: 'Slow Pictures' }).waitFor({ timeout: 15_000 });
-  step('a picture that never loads doesn’t hold up the article');
+  await c.page.getByRole('link', { name: 'Slow Pictures' }).click();
+  await c.page.getByText('Picture not saved: Never arrives (The site took too long to answer)').waitFor();
+  assert.equal(await c.page.locator('#article-body img').count(), 3);
+  await c.page.click('#back');
+  step('a picture that never loads is explained and doesn’t hold up the article; galleries are kept');
   step('a server that lost its data is refilled from a device');
   await stop();
 
