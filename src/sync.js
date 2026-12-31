@@ -65,7 +65,7 @@ async function pass(onChange) {
   for (const r of remote.sort((a, b) => b.addedAt - a.addedAt)) {
     const mine = local.get(r.id);
     if (mine && !(mine.uploaded && (r.version || 0) > (mine.version || 0))) {
-      await store.update(r.id, (a) => (a.changed || a.deleted ? null : { ...a, archived: r.archived, progress: r.progress, read: r.read, theme: r.theme, highlights: mergeHighlights(a.highlights, r.highlights) }));
+      await store.update(r.id, (a) => (a.changed || a.deleted ? null : { ...a, archived: r.archived, progress: r.progress, read: r.read, theme: r.theme, year: a.year ?? r.year, highlights: mergeHighlights(a.highlights, r.highlights) }));
       continue;
     }
     try {
@@ -112,7 +112,7 @@ async function sendToNotion() {
     if (article.deleted || !article.uploaded || article.changed || !needsNotion(article.highlights)) continue;
     try {
       const result = await (await request('POST', `articles/${article.id}/notion`)).json();
-      await store.update(article.id, (a) => ({ ...a, highlights: mergeHighlights(a.highlights, result.highlights) }));
+      await store.update(article.id, (a) => ({ ...a, year: a.year ?? result.year, highlights: mergeHighlights(a.highlights, result.highlights) }));
       problem = result.problem || '';
     } catch (err) {
       if (err.status === 0 || err.status === 401) throw err;

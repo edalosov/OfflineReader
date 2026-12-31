@@ -130,7 +130,7 @@ async function addTranscript(id, raw) {
   runSync();
   return true;
 }
-async function saveEdit({ id, url, html, title, author, excerpt }) {
+async function saveEdit({ id, url, html, title, author, year, excerpt }) {
   let result;
   try {
     result = await edit(await store.content(id), { html, title, author, url });
@@ -141,7 +141,7 @@ async function saveEdit({ id, url, html, title, author, excerpt }) {
   const article = await store.get(id);
   const site = url === article.url ? article.site : url ? new URL(url).hostname.replace(/^www\./, '') : '';
   await store.put({
-    ...article, url, site, title, byline: author, excerpt, edited: true, words: result.words, ...summary(result.bundle),
+    ...article, url, site, title, byline: author, year: year ?? (article.year ? '' : article.year), excerpt, edited: true, words: result.words, ...summary(result.bundle),
     size: result.bundle.byteLength, version: (article.version || 0) + 1, uploaded: false,
   }, result.bundle);
   location.hash = `#/read/${id}`;
@@ -505,11 +505,11 @@ $('transcript').onsubmit = async (e) => {
   openArticle(open.id);
 };
 setUpPaste(async ({ id, ...fields }) => {
-  const { html, title, author } = fields;
+  const { html, title, author, year } = fields;
   const url = fields.url && findUrl(fields.url);
   if (fields.url && !url) return say('That doesn’t look like a link. You can also leave it empty.');
   if (id) return saveEdit({ ...fields, id, url: url || '' });
-  const pasted = { html, title, author };
+  const pasted = { html, title, author, year };
   if (url) await add(url, { pasted });
   else await queue('', { pasted }, title);
   location.hash = '';

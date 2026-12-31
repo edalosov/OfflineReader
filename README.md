@@ -63,7 +63,8 @@ app and paste the text from YouTube's **Show transcript** panel.
 ## Highlights and Notion
 
 Select text in an article and choose **Highlight**. Tap a highlight to remove it. All of an article's highlights are
-listed at its end. To have them added to a Notion page, under the article's title:
+listed at its end. They can also be added to a Notion page. Each article there gets its title and the year it was written, a card linking to
+it, its quotes, and a line that separates it from the next one. To set that up:
 
 1. In Notion's [developer portal](https://www.notion.so/my-integrations), create a new connection with an **API token**,
    and let it read, insert and update content. Copy its token.
@@ -71,7 +72,8 @@ listed at its end. To have them added to a Notion page, under the article's titl
 3. In the Vercel project's **Settings → Environment Variables**, add `NOTION_TOKEN` (the token) and `NOTION_PAGE` (the
    page's link), then redeploy.
 
-Removing a highlight removes its quote from Notion. Deleting an article leaves its quotes there. Without a password,
+The year is found on the article's page; choose **Edit** before the first highlight if it's missing or wrong. Removing a
+highlight removes its quote from Notion. Deleting an article leaves its quotes there. Without a password,
 anyone who has the app's address can add quotes to that page too; they can't read it.
 
 ## Settings

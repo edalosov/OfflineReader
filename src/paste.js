@@ -1,6 +1,7 @@
 // The page for pasting an article, also used to edit one that is already saved.
 import DOMPurify from 'dompurify';
 import { cleanAuthor } from './author.js';
+import { validYear } from './year.js';
 
 let editing = null; // id of the article being edited, or null for a new one
 let changed = false;
@@ -68,6 +69,7 @@ export function openPaste(url = '', saved = null) {
   $('paste-body').innerHTML = saved?.html ?? ''; // cleaned when it was saved
   $('paste-title').value = saved?.title ?? '';
   $('paste-author').value = saved?.author ?? '';
+  $('paste-year').value = saved?.year ?? '';
   $('paste-excerpt').value = saved?.excerpt ?? '';
   $('paste-url').value = saved?.url ?? url;
   pictures = (saved?.blobs ?? []).map((b) => URL.createObjectURL(b));
@@ -90,7 +92,7 @@ const dataUrl = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-// onSave({ id, url, excerpt, html, title, author }); id is null for a new article, and
+// onSave({ id, url, excerpt, html, title, author, year }); id is null for a new article, and
 // html is null when the article's text can't be edited.
 export function setUpPaste(onSave, say) {
   const box = $('paste-body');
@@ -117,6 +119,9 @@ export function setUpPaste(onSave, say) {
     if (editable && !box.innerText.trim() && !box.querySelector('img')) return say('The article is empty.');
     fillIn();
     if (!$('paste-title').value.trim()) return say('Give it a title first.');
+    const typed = $('paste-year').value.trim();
+    const year = typed ? validYear(typed) : undefined;
+    if (year === '') return say('The year should be four digits, like 2024.');
     $('paste-save').disabled = true;
     try {
       await onSave({
@@ -126,6 +131,7 @@ export function setUpPaste(onSave, say) {
         html: editable ? box.innerHTML : null,
         title: $('paste-title').value.trim(),
         author: $('paste-author').value.trim(),
+        year,
       });
     } finally {
       $('paste-save').disabled = false;

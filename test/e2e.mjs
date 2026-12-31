@@ -2,6 +2,7 @@
 // With DATABASE_URL set it tests the Postgres storage, and WIPES that database's reader_ tables.
 // Needs Playwright with Chromium: npm i -D playwright && npx playwright install chromium
 import assert from 'node:assert/strict';
+import { yearOf } from '../src/year.js';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -15,6 +16,14 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const SHOTS = process.env.SHOTS;
 const png = readFileSync('public/icon-512.png');
 const para = 'The lighthouse keeper wrote everything down, because paper kept working when the radio did not. ';
+for (const [html, year] of [
+  ['<meta content="2021-03-04" property="article:published_time"><p>May 5, 2024</p>', '2021'],
+  ['<script type="application/ld+json">{"datePublished": "2018-01-02T00:00Z"}</script>', '2018'],
+  [String.raw`<script>JSON.parse("{\"post_date\":\"2023-11-02T10:00:00Z\"}")</script>`, '2023'],
+  ['<h1>Dreams</h1><p>12 April 2024</p><time datetime="2017-02-01">', '2017'],
+  ['<h1>Dreams</h1><span>April 12, 2024</span>', '2024'],
+  ['<h1>Dreams</h1><p>In 1984 there were 2000 of them.</p>', ''],
+]) assert.equal(yearOf(html), year, html);
 const pages = {
   '/story': ['text/html', `<!doctype html><title>The Keeper’s Notebook</title><nav>Home About</nav><article><h1>The Keeper’s Notebook</h1>
     <p>${para.repeat(6)}</p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/pic.png" alt="Lamp" onerror="window.hacked=1">
@@ -25,7 +34,7 @@ const pages = {
   '/art': ['text/html', `<title>A painter and her gallery - by Ana Ruiz - Art Weekly</title><script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","author":[{"@id":"#a"},{"@type":"Person","name":"Bo Lee"}]},{"@id":"#a","@type":"Person","name":"ANA RUIZ"}]}</script><article>${'<p>The artist showed new paintings at the museum. Each canvas took a year, and the exhibition drew photographers and curators.</p>'.repeat(6)}</article>`],
   '/credits': ['text/html', `<title>Silhouettes</title><div class="body"><div class="wrap"><figure><a href="/pic.png"><img src="/pic.png?9"></a><figcaption>from <a href="/x">In Defense of the Silhouette, a long linked credit</a> by Yoona</figcaption></figure></div><p>${para.repeat(4)}</p><p>${para.repeat(4)}</p><div><iframe src="data:text/html,%3Cblockquote data-permalink=%22https%3A%2F%2Fwww.instagram.com%2Fp%2FAbC-12_x%2F%3Futm%22%3E"></iframe></div><p>${para.repeat(4)}</p></div>`],
   '/habits': ['text/html', `<title>Small habits beat willpower</title><meta name="author" content="By Sam Okafor | Staff"><article>${'<p>Pick one task, set a routine, and protect your focus. A calendar with fewer goals helps against distraction and procrastination.</p>'.repeat(6)}</article>`],
-  '/app': ['text/html; charset=utf-8', `<title>Built by scripts</title><div id="root"></div><script>
+  '/app': ['text/html; charset=utf-8', `<meta property="article:published_time" content="2019-05-04T10:00:00Z"><title>Built by scripts</title><div id="root"></div><script>
     document.getElementById('root').innerHTML = '<article><h1>Built by scripts</h1>' + ${JSON.stringify(`<p>Only a browser sees ünïcode zinnias. ${para.repeat(4)}</p>`.repeat(5))} + '<img src="/pic.png"></article>';</script>`],
   '/empty': ['text/html', '<title>App</title><div id="root"></div>'],
   '/doc.pdf': ['application/pdf', Buffer.concat([Buffer.from('%PDF-1.4 fake'), randomBytes(8_000_000)])],
@@ -94,12 +103,12 @@ const notionServer = http.createServer(async (req, res) => {
   const after = position?.after_block.id;
   const at = after ? notion.blocks.findIndex((x) => x.id === after) + 1 : notion.blocks.length;
   if (after && !at) return reply(404, {});
-  const added = children.map((x) => ({ id: randomBytes(16).toString('hex'), type: x.type, text: x[x.type].rich_text.map((t) => t.text.content).join('') }));
+  const added = children.map((x) => ({ id: randomBytes(16).toString('hex'), type: x.type, text: x[x.type].rich_text?.map((t) => t.text.content).join('') ?? x[x.type].url ?? '' }));
   notion.blocks.splice(at, 0, ...added);
   return reply(200, { results: added });
 });
 await new Promise((r) => notionServer.listen(0, '127.0.0.1', r));
-const onPage = () => notion.blocks.map((x) => `${x.type}: ${x.text}`);
+const onPage = () => notion.blocks.map((x) => `${x.type}: ${x.text}`.replace(/: $/, ''));
 const env = {
   APP_PASSWORD: 'correct horse', ALLOW_PRIVATE_NETWORK: '1', NOTION_TOKEN: 'secret',
   NOTION_PAGE: `https://www.notion.so/me/Cafe-Quotes-${NOTION_PAGE}?pvs=4`, NOTION_API_URL: `http://127.0.0.1:${notionServer.address().port}`,
@@ -415,6 +424,7 @@ try {
     };
     getSelection().setBaseAndExtent(...find(from), ...find(to, true));
   }, [from, to]);
+  const TOP = ['heading_3: My own title - by hand (2019)', `bookmark: ${SITE}/app`];
   await built(c.page).locator('h2 a').click();
   await c.page.locator('#article-body').getByText('Added sentence.').waitFor();
   await c.context.setOffline(true);
@@ -428,15 +438,18 @@ try {
   if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/select-phone.png` });
   await b.page.locator('#marker').click();
   await b.page.getByText('In Notion', { exact: true }).waitFor();
-  assert.deepEqual(onPage(), ['heading_3: My own title - by hand by Editor', 'quote: Added sentence.']);
+  assert.deepEqual(onPage(), [...TOP, 'quote: Added sentence.', 'divider']);
+  await b.page.click('#edit');
+  await b.page.waitForFunction(() => document.querySelector('#paste-year').value === '2019'); // found by the server
+  await b.page.click('#paste-cancel');
   notion.blocks.push({ id: 'mine', type: 'paragraph', text: 'my own note' });
   await c.context.setOffline(false);
   await c.page.reload();
   await c.page.click('#back');
   await c.page.getByText('2 highlights').waitFor();
   await c.page.getByText('· up to date').waitFor();
-  assert.deepEqual(onPage(), ['heading_3: My own title - by hand by Editor', 'quote: Added sentence.',
-    'quote: Only a browser sees ünïcode zinnias', 'paragraph: my own note']);
+  assert.deepEqual(onPage(), [...TOP, 'quote: Added sentence.',
+    'quote: Only a browser sees ünïcode zinnias', 'divider', 'paragraph: my own note']);
   await built(c.page).locator('h2 a').click();
   await c.page.waitForFunction(() => document.querySelectorAll('#highlight-list li').length === 2);
   if (SHOTS) await c.page.screenshot({ path: `${SHOTS}/highlights.png` });
@@ -446,7 +459,7 @@ try {
   await c.page.locator('#article-body mark').first().click();
   await c.page.getByRole('button', { name: 'Remove highlight' }).click();
   await c.page.waitForFunction(() => document.querySelectorAll('#highlight-list li').length === 1);
-  for (let i = 0; i < 50 && notion.blocks.length > 3; i++) await c.page.waitForTimeout(100);
+  for (let i = 0; i < 50 && notion.blocks.length > 5; i++) await c.page.waitForTimeout(100);
   assert.equal(onPage().includes('quote: Added sentence.'), false);
   notion.down = true;
   await select(c.page, 'The lighthouse', 'keeper');
@@ -455,10 +468,19 @@ try {
   notion.down = false;
   await c.page.click('#back');
   await c.page.reload();
-  for (let i = 0; i < 50 && notion.blocks.length < 4; i++) await c.page.waitForTimeout(100);
+  for (let i = 0; i < 50 && notion.blocks.length < 6; i++) await c.page.waitForTimeout(100);
   assert.equal(onPage().filter((x) => x === 'quote: The lighthouse keeper').length, 1);
   await c.page.getByText('· up to date').waitFor();
-  await b.page.click('#back');
+  // Removing the last quotes takes the section away, but nothing else on the page.
+  await built(c.page).locator('h2 a').click();
+  for (let left = 2; left; left--) {
+    await c.page.locator('#highlight-list button').first().click();
+    await c.page.waitForFunction((n) => document.querySelectorAll('#highlight-list li').length === n, left - 1);
+  }
+  for (let i = 0; i < 50 && notion.blocks.length > 1; i++) await c.page.waitForTimeout(100);
+  assert.deepEqual(onPage(), ['paragraph: my own note']);
+  await c.page.click('#back');
+  await c.page.getByText('· up to date').waitFor();
   step('removing a highlight removes its quote; Notion problems are explained and retried');
   // Pasting over a saved article replaces it, on the other device too.
   await c.page.click('#paste-link a');

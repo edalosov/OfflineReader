@@ -4,6 +4,7 @@ import { Readability } from '@mozilla/readability';
 import DOMPurify from 'dompurify';
 import { ApiError, fetchRemote } from './api.js';
 import { findAuthor } from './author.js';
+import { yearOf } from './year.js';
 import { isYouTube, parseTranscript, readWatchPage, transcriptHtml, videoHtml, videoId, watchUrl } from './youtube.js';
 
 const MAX_IMAGE_WIDTH = 1600;
@@ -62,6 +63,7 @@ export async function capture(link, { transcript, page: seen, pasted } = {}) {
   }
 
   const doc = toDocument(page);
+  const year = yearOf(doc.documentElement.outerHTML); // before the page is taken apart
   const article = extract(doc, page.url);
   const { html, blobs, thumb } = await embedImages(article.html, page.url);
   const text = toText(html);
@@ -75,6 +77,7 @@ export async function capture(link, { transcript, page: seen, pasted } = {}) {
       kind: 'article',
       title: article.title || site,
       byline: article.byline,
+      year,
       site: article.site || site,
       excerpt: (article.excerpt || text).trim().slice(0, 300),
       words: countWords(text),
@@ -83,7 +86,7 @@ export async function capture(link, { transcript, page: seen, pasted } = {}) {
 }
 
 // Kept exactly as pasted: the reader already chose what belongs to the article.
-async function capturePasted(link, { html: raw, title, author }) {
+async function capturePasted(link, { html: raw, title, author, year }) {
   const doc = new DOMParser().parseFromString(raw, 'text/html');
   const heading = doc.querySelector('h1');
   if (heading?.textContent.replace(/\s+/g, ' ').trim() === title) heading.remove(); // shown above the article already
@@ -97,6 +100,7 @@ async function capturePasted(link, { html: raw, title, author }) {
       title: title || text.slice(0, 80) || 'Pasted article',
       edited: true,
       byline: author,
+      year: year || undefined, // looked up from the link later
       site: link ? new URL(link).hostname.replace(/^www\./, '') : 'Pasted',
       excerpt: text.slice(0, 300),
       words: countWords(text),
@@ -142,11 +146,13 @@ async function captureVideo(id, transcript) {
     }
   }
   const { title, channel, description = '', chapters = [] } = details;
-  return packVideo({
+  const saved = await packVideo({
     id, title, channel, description, chapters,
     transcript: transcript ? parseTranscript(transcript, chapters) : [],
     image: image && { width: image.width, height: image.height },
   }, image ? [image.blob] : [], image?.thumb);
+  saved.meta.year = yearOf(text(page)) || undefined;
+  return saved;
 }
 
 async function packVideo(video, blobs, thumb, before) {
