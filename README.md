@@ -8,6 +8,7 @@ Paste a link and the article's text and pictures are saved, so you can read it l
 - Saves YouTube videos as something to read: thumbnail, description, chapters and transcript
 - Sorts articles by theme (art, productivity, technology…) from their text. You can change any of them or add your own
 - Shows which articles are unread; you mark them read or unread yourself
+- Highlights quotes, and adds them to a Notion page if you connect one
 - Keeps your place, searches the full text, and archives what you've read
 - Syncs between devices; anything you do offline is sent when you reconnect
 - Runs on Vercel, or entirely on your own computer
@@ -59,12 +60,27 @@ YouTube doesn't give transcripts to servers, so that part comes from your browse
 from the bottom of the library to your bookmarks bar and click it on the video's page. Or open the saved video in the
 app and paste the text from YouTube's **Show transcript** panel.
 
+## Highlights and Notion
+
+Select text in an article and choose **Highlight**. Tap a highlight to remove it. All of an article's highlights are
+listed at its end. To have them added to a Notion page, under the article's title:
+
+1. In Notion's [developer portal](https://www.notion.so/my-integrations), create a new connection with an **API token**,
+   and let it read, insert and update content. Copy its token.
+2. Open the Notion page for your quotes, then **•••** → **Connections** → **Add connection**, and pick it.
+3. In the Vercel project's **Settings → Environment Variables**, add `NOTION_TOKEN` (the token) and `NOTION_PAGE` (the
+   page's link), then redeploy.
+
+Removing a highlight removes its quote from Notion. Deleting an article leaves its quotes there. Without a password,
+anyone who has the app's address can add quotes to that page too; they can't read it.
+
 ## Settings
 
 | Variable | Meaning |
 | --- | --- |
 | `APP_PASSWORD` | Optional on Vercel. Required to reach a copy on your own computer from other devices. Changing it signs every device out. |
 | `DATABASE_URL` | Postgres database to keep the library in. Required on Vercel; without it, files are used. |
+| `NOTION_TOKEN`, `NOTION_PAGE` | Optional: the Notion page that highlights are added to. |
 | `DATA_DIR` | Where the library is kept. Default `./data`. Back up this folder. |
 | `PORT`, `HOST` | Default port 3000; all addresses with a password, this computer only without. |
 | `ALLOW_PRIVATE_NETWORK` | Set to `1` to allow saving pages from your own network. |

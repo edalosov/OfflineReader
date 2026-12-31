@@ -46,6 +46,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'reader-'));
 const running = new Set();
 async function start(port, env) {
   const child = spawn(process.execPath, ['bin/local.mjs'], { env: { ...process.env, PORT: port, DATA_DIR: dir, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  { const started = child; process.on('exit', () => started.kill()); } // even when a test crashes
   running.add(child);
   await new Promise((r) => child.stdout.once('data', r));
   return () => new Promise((r) => { running.delete(child); child.once('exit', r); child.kill(); });
@@ -74,7 +75,35 @@ async function wipe() {
   await client.end();
 }
 const APP = `http://localhost:${PORT}`;
-const env = { APP_PASSWORD: 'correct horse', ALLOW_PRIVATE_NETWORK: '1' };
+// Stands in for Notion: one page, as a list of blocks.
+const NOTION_PAGE = '1a2b3c4d5e6f47088899aabbccddeeff';
+const notion = { blocks: [], down: false };
+const notionServer = http.createServer(async (req, res) => {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  const reply = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+  if (req.headers.authorization !== 'Bearer secret') return reply(401, {});
+  if (notion.down) return reply(404, { message: 'no such page' });
+  const id = req.url.split('/')[3];
+  if (req.method === 'DELETE') {
+    notion.blocks = notion.blocks.filter((x) => x.id !== id);
+    return reply(200, {});
+  }
+  if (req.url !== `/v1/blocks/${NOTION_PAGE}/children`) return reply(404, {});
+  const { children, position } = JSON.parse(body);
+  const after = position?.after_block.id;
+  const at = after ? notion.blocks.findIndex((x) => x.id === after) + 1 : notion.blocks.length;
+  if (after && !at) return reply(404, {});
+  const added = children.map((x) => ({ id: randomBytes(16).toString('hex'), type: x.type, text: x[x.type].rich_text.map((t) => t.text.content).join('') }));
+  notion.blocks.splice(at, 0, ...added);
+  return reply(200, { results: added });
+});
+await new Promise((r) => notionServer.listen(0, '127.0.0.1', r));
+const onPage = () => notion.blocks.map((x) => `${x.type}: ${x.text}`);
+const env = {
+  APP_PASSWORD: 'correct horse', ALLOW_PRIVATE_NETWORK: '1', NOTION_TOKEN: 'secret',
+  NOTION_PAGE: `https://www.notion.so/me/Cafe-Quotes-${NOTION_PAGE}?pvs=4`, NOTION_API_URL: `http://127.0.0.1:${notionServer.address().port}`,
+};
 let browser;
 let lastPage;
 const step = (name) => console.log(`ok - ${name}`);
@@ -330,6 +359,7 @@ try {
   assert.equal(await c.page.locator('#original').isVisible(), false);
   await c.page.click('#back');
   await c.page.locator('#list li', { hasText: 'A note without' }).getByText('Delete').click();
+  await c.page.locator('#list li', { hasText: 'A note without' }).waitFor({ state: 'detached' });
   // Read and unread, offline, before editing.
   const built = (page) => page.locator('#list li', { hasText: /Built by scripts|My own title/ });
   const UNREAD = '#list li:not(.read) .toggle';
@@ -373,6 +403,63 @@ try {
   if (SHOTS) { await c.page.locator('#list .toggle').nth(1).click(); await c.page.screenshot({ path: `${SHOTS}/read.png` }); await c.page.locator('#list .toggle').nth(1).click(); }
   step('every article starts unread; marking it read or unread syncs both ways');
   step('title, author, summary and text can be edited offline, and reach the other device');
+  // Highlights, made offline on two devices.
+  const select = (page, from, to) => page.evaluate(([from, to]) => {
+    const body = document.querySelector('#article-body');
+    const nodes = [];
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const find = (words, end) => {
+      const node = nodes.find((n) => n.data.includes(words));
+      return [node, node.data.indexOf(words) + (end ? words.length : 0)];
+    };
+    getSelection().setBaseAndExtent(...find(from), ...find(to, true));
+  }, [from, to]);
+  await built(c.page).locator('h2 a').click();
+  await c.page.locator('#article-body').getByText('Added sentence.').waitFor();
+  await c.context.setOffline(true);
+  await select(c.page, 'Only a browser', 'zinnias');
+  await c.page.click('#marker');
+  await c.page.getByText('Waiting to be added to Notion').waitFor();
+  assert.equal(await c.page.locator('#article-body mark').first().innerText(), 'Only a browser sees ünïcode zinnias');
+  await built(b.page).locator('h2 a').click();
+  await b.page.locator('#article-body').getByText('Added sentence.').waitFor();
+  await select(b.page, 'Added', 'sentence.');
+  if (SHOTS) await b.page.screenshot({ path: `${SHOTS}/select-phone.png` });
+  await b.page.locator('#marker').click();
+  await b.page.getByText('In Notion', { exact: true }).waitFor();
+  assert.deepEqual(onPage(), ['heading_3: My own title - by hand by Editor', 'quote: Added sentence.']);
+  notion.blocks.push({ id: 'mine', type: 'paragraph', text: 'my own note' });
+  await c.context.setOffline(false);
+  await c.page.reload();
+  await c.page.click('#back');
+  await c.page.getByText('2 highlights').waitFor();
+  await c.page.getByText('· up to date').waitFor();
+  assert.deepEqual(onPage(), ['heading_3: My own title - by hand by Editor', 'quote: Added sentence.',
+    'quote: Only a browser sees ünïcode zinnias', 'paragraph: my own note']);
+  await built(c.page).locator('h2 a').click();
+  await c.page.waitForFunction(() => document.querySelectorAll('#highlight-list li').length === 2);
+  if (SHOTS) await c.page.screenshot({ path: `${SHOTS}/highlights.png` });
+  if (SHOTS) { await c.page.locator('#highlights').scrollIntoViewIfNeeded(); await c.page.screenshot({ path: `${SHOTS}/highlights-list.png` }); await c.page.evaluate(() => scrollTo(0, 0)); }
+  step('highlights sync between devices and reach Notion once each, under their article');
+
+  await c.page.locator('#article-body mark').first().click();
+  await c.page.getByRole('button', { name: 'Remove highlight' }).click();
+  await c.page.waitForFunction(() => document.querySelectorAll('#highlight-list li').length === 1);
+  for (let i = 0; i < 50 && notion.blocks.length > 3; i++) await c.page.waitForTimeout(100);
+  assert.equal(onPage().includes('quote: Added sentence.'), false);
+  notion.down = true;
+  await select(c.page, 'The lighthouse', 'keeper');
+  await c.page.click('#marker');
+  await c.page.getByText('Notion can’t find the page').waitFor();
+  notion.down = false;
+  await c.page.click('#back');
+  await c.page.reload();
+  for (let i = 0; i < 50 && notion.blocks.length < 4; i++) await c.page.waitForTimeout(100);
+  assert.equal(onPage().filter((x) => x === 'quote: The lighthouse keeper').length, 1);
+  await c.page.getByText('· up to date').waitFor();
+  await b.page.click('#back');
+  step('removing a highlight removes its quote; Notion problems are explained and retried');
   // Pasting over a saved article replaces it, on the other device too.
   await c.page.click('#paste-link a');
   await c.page.fill('#paste-url', `${SITE}/app`);
@@ -441,5 +528,6 @@ try {
   await browser?.close();
   for (const child of running) child.kill();
   site.close();
+  notionServer.close();
   rmSync(dir, { recursive: true, force: true });
 }

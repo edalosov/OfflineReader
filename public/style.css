@@ -8,6 +8,7 @@
   --accent: #0b6457;
   --on-accent: #fff;
   --bad: #a8321f;
+  --mark: #ffe38a;
   --text: 20px;
   --serif: Charter, "Iowan Old Style", "Source Serif 4", Georgia, serif;
 }
@@ -21,6 +22,7 @@
     --accent: #6fcdb9;
     --on-accent: #0c211c;
     --bad: #f0917f;
+    --mark: #66540f;
   }
 }
 * { box-sizing: border-box; }
@@ -170,6 +172,21 @@ input {
 #article-body table { border-collapse: collapse; font: 15px/1.5 system-ui, sans-serif; }
 #article-body :is(td, th) { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 #article-body hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+
+mark[data-highlight] { background: var(--mark); color: inherit; cursor: pointer; }
+#marker {
+  position: fixed; z-index: 2; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  min-height: 44px; padding: 0 18px; border-radius: 8px; background: var(--ink); color: var(--bg); font-weight: 600; white-space: nowrap;
+}
+@media (pointer: fine) { #marker { bottom: auto; min-height: 38px; font-size: 15px; } }
+#highlights { margin-top: 2.5em; padding-top: 1.5em; border-top: 1px solid var(--line); font: 16px/1.5 system-ui, sans-serif; }
+#highlights h2 { font-size: 18px; }
+#notion-note { color: var(--muted); font-size: 14px; }
+#highlight-list { list-style: none; margin: 0; padding: 0; }
+#highlight-list li { margin-top: 18px; }
+#highlight-list blockquote { margin: 0; padding-left: 14px; border-left: 3px solid var(--mark); font: 17px/1.5 var(--serif); white-space: pre-line; }
+#highlight-list p { display: flex; align-items: center; margin: 4px 0 0; gap: 16px; padding-left: 17px; color: var(--muted); font-size: 14px; }
+#highlight-list button { margin: 0; min-height: 32px; color: var(--accent); }
 
 #article-end { margin-top: 2.5em; }
 #mark-read { min-height: 44px; padding: 0 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font: 600 16px system-ui, sans-serif; }

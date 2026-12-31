@@ -2,6 +2,8 @@ import { request } from './api.js';
 import { titleParts } from './author.js';
 import { bookmarkLink, readSent } from './bookmark.js';
 import { edit, summary, unpack, withTranscript } from './capture.js';
+import { liveHighlights } from './highlights.js';
+import { drawHighlights, highlightFrom, selectedRange } from './marker.js';
 import { closePaste, openPaste, pasteInUse, setUpPaste } from './paste.js';
 import * as store from './store.js';
 import { sync } from './sync.js';
@@ -57,6 +59,7 @@ async function refresh() {
   articles = (await store.all()).filter((a) => !a.deleted).sort((a, b) => b.addedAt - a.addedAt);
   renderList();
   renderStatus();
+  if (open) renderHighlights();
 }
 async function change(id, fields) {
   await store.update(id, (a) => ({ ...a, ...fields, changed: Date.now() }));
@@ -232,11 +235,12 @@ function themePicker(a) {
 
 const readLabel = (a) => (a.read ? 'Mark as unread' : 'Mark as read');
 function row(a) {
+  const quotes = liveHighlights(a.highlights).length;
   const ready = a.status === 'ready';
   const minutes = Math.max(1, Math.round((a.words || 0) / 230));
   const left = a.progress > 0.02 && a.progress < 0.97 ? `${Math.max(1, Math.round(minutes * (1 - a.progress)))} min left` : `${minutes} min`;
   const details = ready
-    ? [a.site, a.kind === 'pdf' ? 'PDF' : a.needsTranscript ? 'Video without transcript' : a.kind === 'video' ? `Video, ${left} read`.replace('left read', 'left') : left].filter(Boolean).join(' · ')
+    ? [a.site, a.kind === 'pdf' ? 'PDF' : a.needsTranscript ? 'Video without transcript' : a.kind === 'video' ? `Video, ${left} read`.replace('left read', 'left') : left, quotes && `${quotes} highlight${quotes > 1 ? 's' : ''}`].filter(Boolean).join(' · ')
     : a.status === 'failed' ? a.error 
     : problem ? `Not saved yet: ${problem}`
     : offline ? 'Will be saved when you’re back online' : 'Saving…';
@@ -285,7 +289,7 @@ async function openArticle(id) {
   }
   const { html, blobs } = unpack(bundle);
   const urls = blobs.map((b) => URL.createObjectURL(b));
-  open = { id, urls };
+  open = { id, urls, drawn: '' };
   document.title = article.title;
   $('mark-read').textContent = readLabel(article);
   $('edit').href = `#/edit/${id}`;
@@ -308,11 +312,78 @@ async function openArticle(id) {
       wrap.append(table);
     }
   }
+  await renderHighlights();
+  if (open?.id !== id) return; // left meanwhile
   // Finished articles start again from the top.
   scrollTo(0, article.progress < 0.97 ? article.progress * scrollRange() : 0);
   updateProgress();
 }
+// ---------- highlights ----------
+
+async function renderHighlights() {
+  const { id } = open;
+  const article = await store.get(id);
+  if (open?.id !== id || !article) return;
+  const list = liveHighlights(article.highlights);
+  const key = list.map((x) => x.id).join();
+  // Redrawing would drop a selection the reader is making, so only when something changed.
+  if (open.drawn !== key && article.kind !== 'pdf') drawHighlights($('article-body'), list);
+  open.drawn = key;
+  $('highlights').hidden = !list.length;
+  $('highlight-list').replaceChildren(...list.map((x) => h('li', {},
+    h('blockquote', { textContent: x.quote }),
+    h('p', {},
+      localStorage.notion === 'on' ? h('span', { textContent: x.sent ? 'In Notion' : 'Waiting to be added to Notion' }) : null,
+      h('button', { textContent: 'Remove', onclick: () => removeHighlight(x.id) })))));
+  $('notion-note').textContent = localStorage.notion !== 'on'
+    ? 'Notion isn’t connected yet, so these are kept here. They’ll be added once it is.'
+    : localStorage.notionProblem || '';
+}
+async function changeHighlight(key, fields) {
+  await store.update(open.id, (a) => ({
+    ...a, highlights: { ...a.highlights, [key]: { ...a.highlights?.[key], ...fields } }, changed: Date.now(),
+  }));
+  await refresh();
+  runSync();
+}
+const removeHighlight = (key) => changeHighlight(key, { deleted: true, text: '', quote: '' });
+
+// The button next to selected text, or next to a highlight that was tapped.
+let selected = null;
+function showMarker(label, rect, onclick) {
+  const marker = $('marker');
+  marker.textContent = label;
+  marker.onclick = onclick;
+  marker.hidden = false;
+  // On phones the system's own menu sits by the selection, so the button stays at the bottom.
+  if (matchMedia('(pointer: fine)').matches) {
+    marker.style.top = `${Math.min(rect.bottom + 8, innerHeight - 60)}px`;
+    marker.style.left = `${Math.min(Math.max(rect.left + rect.width / 2, 80), innerWidth - 80)}px`;
+  }
+}
+let hideTimer;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(hideTimer);
+  const range = open && $('article-body').querySelector('*') && selectedRange($('article-body'));
+  if (!range) {
+    // Tapping the button may clear the selection first; leave it there long enough to work.
+    if (selected) hideTimer = setTimeout(() => { selected = null; $('marker').hidden = true; }, 300);
+    return;
+  }
+  selected = range;
+  showMarker('Highlight', range.getBoundingClientRect(), async () => {
+    const highlight = highlightFrom($('article-body'), selected);
+    selected = null;
+    $('marker').hidden = true;
+    getSelection().removeAllRanges();
+    if (highlight.text.length > 20_000) return say('That’s too long for one quote.');
+    await changeHighlight(newId(), highlight);
+  });
+});
+$('marker').onpointerdown = (e) => e.preventDefault(); // keeps the text selected
+
 function closeArticle() {
+  $('marker').hidden = true;
   if (!open) return;
   saveProgress.flush();
   open.urls.forEach((u) => URL.revokeObjectURL(u));
@@ -468,6 +539,15 @@ $('back').onclick = (e) => {
 };
 $('article-body').onclick = (e) => {
   const href = e.target.closest('a')?.getAttribute('href');
+  const mark = e.target.closest('mark[data-highlight]');
+  if (mark && !href && getSelection().isCollapsed) {
+    showMarker('Remove highlight', mark.getBoundingClientRect(), () => {
+      $('marker').hidden = true;
+      removeHighlight(mark.dataset.highlight);
+    });
+    return;
+  }
+  if (!selected) $('marker').hidden = true;
   if (!href || href.startsWith('blob:')) return;
   e.preventDefault();
   if (href.startsWith('#')) {
@@ -481,6 +561,7 @@ $('article-body').onclick = (e) => {
 };
 addEventListener('scroll', () => {
   if (!open) return;
+  if (matchMedia('(pointer: fine)').matches) $('marker').hidden = true;
   updateProgress();
   saveProgress();
 }, { passive: true });
